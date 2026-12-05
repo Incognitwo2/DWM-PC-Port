@@ -21,16 +21,16 @@
 //! - `$51:$4669` and `$51:$4688` mirror a species into WRAM bank 2 (`DB00`) for the tile loader: none, render-only.
 //! - `$51:$4692` and `$51:$469C` copy one or two record bytes into a slot array: struct fields of `PartyMonster`.
 //! - `$51:$46AA` and `$51:$46FF` rebuild a slot's skill list `DC64` (id, group): `battle::available_skills`.
-//! - `$51:$494C` rolls a slot's `DB93` value from `C899` against a threshold chosen by `DA36` (`$E6`, `$19` or `$80`) and packs `DA42` into `DD28` (`$4404`): unverified.
-//! - `$51:$499F` runs `$4A00` for each slot whose `DB93` is 0 and, outside link play, rewrites the ids `$97`, `$19` and `$2A` in its list (`$4A1F`/`$4A22`/`$4A25`): unverified.
-//! - `$51:$4A00` rewrites a stored id `$70` as `$DD` in a slot's list; `$4A1F`, `$4A22` and `$4A25` store `$DB`, `$DA` and `$DC`: unverified.
+//! - `$51:$494C` rolls an opponent's `DB93` (1 with probability `$19`/`$80`/`$E6` of 256 by `DA36`, always 0 for `DA36` = 0), the flag `$14:$42E2` sets in a new record's byte +`$0C`, and packs `DA42` into `DD28` (`$4404`): not modelled, the port keeps no per-opponent `DB93`.
+//! - `$51:$499F` runs `$4A00` on every standing slot whose `DB93` is 0 and, outside link play, turns an opponent's skill ids `$97`, `$19`, `$2A` into `$DB`, `$DA`, `$DC` (`$4A1F`/`$4A22`/`$4A25`); checked on the ROM in `tests/test_rom_skill_substitution.py`. The port keeps the row's own ids. `$19`/`$DA` share the handler `$52:$42D8`, so PanicAll is unaffected; `$DC` (`$4479`) differs from Ironize `$2A` (`$447F`) and `$DD` differs from Ahhh `$70`: a known gap.
+//! - `$51:$4A00` rewrites a slot's skill id `$70` (Ahhh, handler `$52:$4A00`) as `$DD` (handler `$52:$4E6D`, a strike): a known gap, see `$499F`.
 //! - `$51:$4A96` is the write-back loop over the party (calls `$4AC0`, `$4AF0`, `$4B36`, `$4B50`, `$4B83`, `$4B96`): `Game::finish_battle`.
 //! - `$51:$4B36` and `$51:$4B50` copy HP and MP back; `$4B70` clamps them to the maximum: the monster's own `hp`/`mp`.
 //! - `$51:$4B83` copies two record bytes back (`DC23`): kept in the struct.
 //! - `$51:$4B96` copies the four tendencies back unless the slot fell: `PartyMonster::tendencies` (always kept here).
 //! - `$51:$4BE8` and `$51:$4C26` join and clear a slot mid-battle (the called monster): `Game::call_guest`, `dismiss_guest`.
-//! - `$51:$4CA0` plays the ailment effect (`$50:$5110`) when status bit 4 or 5 is set: unverified.
-//! - `$51:$4CB3` finds opponents sharing `DB60`'s species and appends a number to the list at `DB5E` (the A/B/C name marks): unverified.
+//! - `$51:$4CA0` plays the effect `$50:$5110` when the joining slot's old `DB03` has bit 4 or 5 (the `DB03 & $30` states), before `$4C26` zeroes them: no native counterpart, it is an animation.
+//! - `$51:$4CB3` numbers opponents that share a species (digit tile `$0B` + the count of earlier ones; none when the species is unique): `Game::opponent_name` in `formation.rs`, verified by reading both.
 //!
 //! Called monster and slot helpers (`$524A`-`$5569`)
 //! - `$51:$524A` builds a called monster in the caller's slot 3 from fixed values: `Game::call_guest`.
@@ -68,7 +68,7 @@
 //! - `$51:$646C`, `$6482`, `$6499`, `$64D9` draw the swap list: `Game::join_choices`.
 //! - `$51:$6531`, `$6567`, `$6574` take the chosen farm monster and draw its box: `JoinStage::SwapMenu`.
 //! - `$51:$6789`, `$67A6`, `$67B6`, `$67C3` finish the exchange and return to the field: `Game::answer_join`.
-//! - `$51:$687E` runs `$6903` around two menu calls (`$0901`, `$5605`): unverified.
+//! - `$51:$687E` saves the menu bytes (`$6903`), runs the naming screen (`$09` entry 1, `naming.rs`) and, once it ends, rebuilds the join screen and enters state `$0E`: `JoinStage::Name` then `JoinStage::Quest` in `Game::answer_join`.
 //! - `$51:$6903` swaps eight bytes `C8DA` with `C876`: menu-state save, none.
 //! - `$51:$6915` appends a gender sign to a name (`$A7` + sex): `render.rs` name draw.
 //! - `$51:$6928` copies a `$95`-byte farm record from `D665` into the roster: `Game::reserve`.
