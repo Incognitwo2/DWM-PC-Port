@@ -21,9 +21,9 @@
 //! - `$51:$4669` and `$51:$4688` mirror a species into WRAM bank 2 (`DB00`) for the tile loader: none, render-only.
 //! - `$51:$4692` and `$51:$469C` copy one or two record bytes into a slot array: struct fields of `PartyMonster`.
 //! - `$51:$46AA` and `$51:$46FF` rebuild a slot's skill list `DC64` (id, group): `battle::available_skills`.
-//! - `$51:$494C` rolls an opponent's `DB93` (1 with probability `$19`/`$80`/`$E6` of 256 by `DA36`, always 0 for `DA36` = 0), the flag `$14:$42E2` sets in a new record's byte +`$0C`, and packs `DA42` into `DD28` (`$4404`): not modelled, the port keeps no per-opponent `DB93`.
-//! - `$51:$499F` runs `$4A00` on every standing slot whose `DB93` is 0 and, outside link play, turns an opponent's skill ids `$97`, `$19`, `$2A` into `$DB`, `$DA`, `$DC` (`$4A1F`/`$4A22`/`$4A25`); checked on the ROM in `tests/test_rom_skill_substitution.py`. The port keeps the row's own ids. `$19`/`$DA` share the handler `$52:$42D8`, so PanicAll is unaffected; `$DC` (`$4479`) differs from Ironize `$2A` (`$447F`) and `$DD` differs from Ahhh `$70`: a known gap.
-//! - `$51:$4A00` rewrites a slot's skill id `$70` (Ahhh, handler `$52:$4A00`) as `$DD` (handler `$52:$4E6D`, a strike): a known gap, see `$499F`.
+//! - `$51:$494C` rolls an opponent's `DB93` (1 with probability `$19`/`$80`/`$E6` of 256 by the species' ratio class, always 0 for class 0 with no draw), the flag `$14:$42E2` sets in a new record's byte +`$0C` (the female flag), and packs `DA42` into `DD28` (`$4404`): `Game::roll_opponent_flag`, stored per slot at `$F7F4`.
+//! - `$51:$499F` runs `$4A00` on every standing slot whose `DB93` is 0 and, outside link play, turns an opponent's skill ids `$97`, `$19`, `$2A` into `$DB`, `$DA`, `$DC` (`$4A1F`/`$4A22`/`$4A25`); checked on the ROM in `tests/test_rom_skill_substitution.py`: `setup_skill_id` in `battle.rs` for Ahhh. `$19`/`$DA` share the handler `$52:$42D8` and `$DC` is `$2A` aimed at the caster (what `enemy_cast_ward` does), so those rewrites change nothing.
+//! - `$51:$4A00` rewrites a male slot's skill id `$70` (Ahhh, a stun) as `$DD` (handler `$52:$4E6D`, a strike at half damage, 2 MP): `setup_skill_id`, `Game::confused_strike`; `tests/ahhh_strike.rs`.
 //! - `$51:$4A96` is the write-back loop over the party (calls `$4AC0`, `$4AF0`, `$4B36`, `$4B50`, `$4B83`, `$4B96`): `Game::finish_battle`.
 //! - `$51:$4B36` and `$51:$4B50` copy HP and MP back; `$4B70` clamps them to the maximum: the monster's own `hp`/`mp`.
 //! - `$51:$4B83` copies two record bytes back (`DC23`): kept in the struct.
