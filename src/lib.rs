@@ -1,4 +1,5 @@
 pub mod ai_scripts;
+pub mod bank51_map;
 pub mod combat_rules;
 pub mod join_score;
 #[allow(dead_code)]
