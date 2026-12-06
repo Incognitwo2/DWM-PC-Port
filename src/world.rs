@@ -199,7 +199,14 @@ impl Game {
             self.enemy_id = 2;
             self.boss_encounter = false;
         }
-        self.enemy_hp = self.enemy().stats.hp.max(1);
+        // `$51:$47E0` runs `$4A61` on the new opponent's HP in an ordinary
+        // battle (`DB73` = 0: not a boss and `DA09` = 0).
+        let ordinary = !boss && self.story.get(0xda09) == 0;
+        self.enemy_hp = self.opponent_start_hp(self.enemy().stats.hp, ordinary);
+        for slot in 0..3 {
+            self.story.set(0xf7f4 + slot, 0);
+        }
+        self.roll_opponent_flag(0, self.enemy_id);
         self.enemy_mp = self.enemy().stats.mp;
         self.enemy_ailments = Ailments::NONE;
         self.enemy_wards = Wards::default();

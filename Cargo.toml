@@ -18,6 +18,10 @@ path = "src/main.rs"
 name = "combat-probe"
 path = "src/bin/combat_probe.rs"
 
+[[bin]]
+name = "home-probe"
+path = "src/bin/home_probe.rs"
+
 [profile.release]
 debug = 1
 

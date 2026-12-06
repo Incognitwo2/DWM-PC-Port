@@ -181,23 +181,34 @@ fn a_full_roster_releases_a_monster_first() {
         "{}",
         g.battle_message
     );
+    // `$5E7A`: yes asks "Which one?" (`$1F`), the monster/egg box.
+    answer(&mut g, 13);
+    assert!(g.battle_message.says("WHICH ONE"), "{}", g.battle_message);
     answer(&mut g, 13);
     assert!(g.battle_message.says("CHOOSE A MONSTER TO RELEASE"));
-    // `$51:$624C`: the lone party member cannot be released.
+    // `$61F9`: A on the list opens the INFO / release box.
+    answer(&mut g, 13);
+    assert!(g.battle_message.says("CHOOSE A MONSTER TO RELEASE"));
+    g.handle_key(dwm_port::input::DOWN);
+    // `$51:$624C`: the lone party member cannot be released; back to `$1A`.
     answer(&mut g, 13);
     assert!(
         g.battle_message.says("NO MONSTERS LEFT IN YOUR PARTY"),
         "{}",
         g.battle_message
     );
+    assert!(g.battle_message.says("WHICH ONE"));
     assert_eq!(g.reserve.len(), 19);
     // B returns to the question, which leads back to the list.
     answer(&mut g, 27);
     assert!(said(&g.battle_message).starts_with("CANNOT TAKE"));
     answer(&mut g, 13);
+    answer(&mut g, 13);
     for _ in 0..6 {
         g.handle_key(dwm_port::input::DOWN);
     }
+    answer(&mut g, 13);
+    g.handle_key(dwm_port::input::DOWN);
     answer(&mut g, 13);
     assert!(
         g.battle_message.says("RETURNS GONE TO THE WILD"),
@@ -229,6 +240,9 @@ fn a_full_party_swaps_a_member_to_the_farm() {
     // B asks the quest question again.
     answer(&mut g, 27);
     assert!(g.battle_message.says("WITH YOU ON YOUR QUEST"));
+    answer(&mut g, 13);
+    g.handle_key(dwm_port::input::DOWN);
+    // `$64DB`: A opens the INFO / send box; the second option sends.
     answer(&mut g, 13);
     g.handle_key(dwm_port::input::DOWN);
     answer(&mut g, 13);
@@ -951,4 +965,94 @@ fn a_surprise_line_replaces_the_last_encounter_line() {
         }
     }
     assert!(spotted && ambushed);
+}
+
+fn full_roster_join() -> (Game, TestDir) {
+    let (mut g, dir) = battle_game();
+    while g.reserve.len() < 19 {
+        g.reserve.push(g.party[0].clone());
+    }
+    g.reserve[5].nickname = "GONE".into();
+    g.reserve[7].egg = true;
+    g.reserve[7].nickname = "EGGY".into();
+    open_join(&mut g, tier0());
+    (g, dir)
+}
+
+#[test]
+fn which_one_offers_eggs_and_no_eggs_asks_again() {
+    // `$5E7A` → `$1F`/`$21`: "Which one?" with the monster/egg box; the egg
+    // list (`$5F2E` counts records with the egg mark) and `$1C` "No eggs.".
+    let (mut g, _dir) = full_roster_join();
+    answer(&mut g, 13);
+    answer(&mut g, 13);
+    assert!(g.battle_message.says("WHICH ONE"));
+    g.handle_key(dwm_port::input::DOWN);
+    answer(&mut g, 13);
+    assert!(
+        g.battle_message.says("CHOOSE AN EGG TO SEND AWAY"),
+        "{}",
+        g.battle_message
+    );
+    assert_eq!(g.join_choices(), vec!["Egg".to_string()]);
+    // B returns to "Which one?"; the monster list leaves the egg out.
+    answer(&mut g, 27);
+    assert!(g.battle_message.says("WHICH ONE"));
+    g.handle_key(dwm_port::input::UP);
+    answer(&mut g, 13);
+    assert_eq!(g.join_choices().len(), 19);
+    // Without eggs: `$1C`, then the box again.
+    let (mut g, _dir) = battle_game();
+    while g.reserve.len() < 19 {
+        g.reserve.push(g.party[0].clone());
+    }
+    open_join(&mut g, tier0());
+    answer(&mut g, 13);
+    answer(&mut g, 13);
+    g.handle_key(dwm_port::input::DOWN);
+    answer(&mut g, 13);
+    assert!(g.battle_message.says("NO EGGS"), "{}", g.battle_message);
+    assert!(g.battle_message.says("WHICH ONE"));
+}
+
+#[test]
+fn releasing_an_egg_and_the_newcomer_taking_its_record() {
+    // `$62AA` shows `$1D` for an egg; `$63E8` gives the newcomer the first
+    // free record, the one the release left.
+    let (mut g, _dir) = full_roster_join();
+    let slot = g.reserve[7].slot;
+    answer(&mut g, 13);
+    answer(&mut g, 13);
+    g.handle_key(dwm_port::input::DOWN);
+    answer(&mut g, 13);
+    answer(&mut g, 13);
+    g.handle_key(dwm_port::input::DOWN);
+    answer(&mut g, 13);
+    assert!(
+        g.battle_message.says("RETURNS THE EGG TO THE WILD"),
+        "{}",
+        g.battle_message
+    );
+    answer(&mut g, 13);
+    answer(&mut g, 13);
+    assert!(g.pending_join.is_none());
+    assert!(g.party.iter().any(|m| m.slot == slot && !m.egg));
+    assert_eq!(g.party.len() + g.reserve.len(), 20);
+}
+
+#[test]
+fn info_opens_from_the_release_box_and_returns_to_the_list() {
+    // `$61F9` option 0 → `$6655`: the INFO screen, then the list again.
+    let (mut g, _dir) = full_roster_join();
+    answer(&mut g, 13);
+    answer(&mut g, 13);
+    answer(&mut g, 13);
+    answer(&mut g, 13);
+    answer(&mut g, 13);
+    assert_eq!(g.pending_join.as_ref().unwrap().stage, JoinStage::Info);
+    assert!(g.join_info_monster().is_some());
+    answer(&mut g, 27);
+    let join = g.pending_join.as_ref().unwrap();
+    assert_eq!(join.stage, JoinStage::Release);
+    assert_eq!(g.join_choices().len(), 19);
 }

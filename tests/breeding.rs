@@ -332,6 +332,83 @@ fn npc_breeding_lays_an_egg_with_their_monster() {
         );
     }
     assert!(g.breed_partner.is_none());
+    // `$16:$4238` keeps the foreign master for later generations (one of the
+    // two parents, the NPC's) and the save keeps it.
+    assert_eq!(egg.foreign_parents.iter().filter(|f| **f).count(), 1);
+    let loaded = resume(&g);
+    assert_eq!(loaded.reserve, g.reserve);
+    assert_eq!(
+        loaded.reserve.last().unwrap().foreign_parents,
+        egg.foreign_parents
+    );
+}
+
+#[test]
+fn foreign_ancestors_pass_down_the_pedigree() {
+    let (mut g, _dir) = new_game();
+    let mut a = parent(2, false, 20);
+    a.foreign_parents = [true, true];
+    let b = parent(12, true, 20);
+    // `$16:$4313` counts both parents' own masters and the kept ones.
+    let child = g.build_offspring(&a, &b, 2, 1, [false, false]);
+    for i in 0..6 {
+        assert_eq!(
+            child.stats.values()[i],
+            breeding::inherited_stat(a.stats.values()[i], b.stats.values()[i], 2)
+        );
+    }
+    assert_eq!(child.foreign_parents, [false, false]);
+    let child = g.build_offspring(&b, &a, 2, 1, [true, false]);
+    assert_eq!(child.foreign_parents, [false, true]);
+    // `$16:$44D0`: the rare-breed count is cleared.
+    g.story.set(0xd9e6, 3);
+    g.build_offspring(&a, &b, 2, 1, [false, false]);
+    assert_eq!(g.story.get(0xd9e6), 0);
+}
+
+#[test]
+fn hatching_steps_the_generator_once_per_candidate() {
+    let (mut g, _dir) = shrine();
+    pick(&mut g, 0);
+    pick(&mut g, 0);
+    pick(&mut g, 0);
+    read(&mut g);
+    answer(&mut g, true);
+    let egg = g.breed_egg.unwrap();
+    let mut expected = g.rom_rng();
+    for _ in 0..25 {
+        expected.step();
+    }
+    // `$16:$4805` rolls `$12D0` for each of the 25 candidates and ignores it.
+    g.begin_birth(egg);
+    assert_eq!(g.rom_rng(), expected);
+}
+
+#[test]
+fn shrine_preview_names_unowned_mates_by_the_cartridge_table() {
+    let (g, _dir) = shrine();
+    let (a, b) = (g.party[0].clone(), g.party[1].clone());
+    let plus = breeding::offspring_plus(a.plus, b.plus, a.level, b.level);
+    let (id, plus) = breeding::resolve(a.species, b.species, plus);
+    let named = dwm_port::data::BREED_PREVIEW_NAMED[id] != 0;
+    for caught in [true, false] {
+        let (mut g, _dir) = shrine();
+        g.caught_species[id] = caught;
+        pick(&mut g, 0);
+        pick(&mut g, 0);
+        pick(&mut g, 0);
+        let shown = text(&g);
+        let name = if plus != 0 {
+            format!("{}+{plus}", species(id).name)
+        } else {
+            species(id).name.to_string()
+        };
+        match (caught, named) {
+            (true, _) => assert!(shown.says("be born") && shown.contains(&name), "{shown}"),
+            (false, true) => assert!(shown.says("I suspect") && shown.contains(&name), "{shown}"),
+            (false, false) => assert!(shown.says("new monster"), "{shown}"),
+        }
+    }
 }
 
 #[test]
@@ -396,4 +473,36 @@ fn the_newborn_is_named_with_its_plus_and_gender_glyph() {
         breeding::newborn_label(&m),
         [name, b"+12", &[0xa8]].concat()
     );
+}
+
+#[test]
+fn library_parents_match_the_family_table_and_the_page_text() {
+    use dwm_port::data::{ROM_LIBRARY_PARENTS, SPECIES};
+    let mut mismatches = Vec::new();
+    for (id, pages) in ROM_LIBRARY_PARENTS.iter().enumerate() {
+        let parents = breeding::library_parents(id);
+        for (row, &p) in parents.iter().enumerate() {
+            let (family, name) = pages[row];
+            let ok = match p {
+                -1 | 0xfa => true,
+                // `$F3`/`$F9` are hidden parents; the page prints `?????`.
+                0xf3 | 0xf9 if family == 0 && name == "?????" => true,
+                0xf0..=0xff => usize::from(family) == (p - 0xf0) as usize + 1,
+                // The page text spells two names differently from the table.
+                p => {
+                    let table = SPECIES[p as usize].name;
+                    family == 0
+                        && (table.starts_with(name)
+                            || matches!(
+                                (table, name),
+                                ("Grendal", "Grenadal") | ("WhiteKing", "Whiteking")
+                            ))
+                }
+            };
+            if !ok {
+                mismatches.push((id, row, p, family, name));
+            }
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:?}");
 }

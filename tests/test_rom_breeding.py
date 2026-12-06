@@ -123,6 +123,18 @@ def original_candidates(rom, child, father, mother, father_learned, mother_learn
     return list(cpu.mem[base:base + 25])
 
 
+def original_remove_learned(rom, learned, candidates):
+    """$14:$47C7: drop the first candidate matching the learned skill's line
+    base ($491D). $223B (the candidate-list address) is stubbed to $D000."""
+    cpu = LeafCpu(rom, 0x14)
+    cpu.reg[7] = learned
+    cpu.mem[0xDA14] = 0
+    cpu.stubs[0x223B] = lambda c: c.set_pair(2, 0xD000)
+    cpu.mem[0xD000:0xD000 + 25] = bytes(candidates)
+    cpu.run(0x47C7, budget=100000)
+    return list(cpu.mem[0xD000:0xD000 + 25])
+
+
 def original_learn(rom, level_byte, stats, learned, candidates):
     """$06:$4F9A with $C0D8 holding the learned list ($51:$573B)."""
     cpu = LeafCpu(rom, 0x06)
@@ -230,6 +242,31 @@ class RomBreedingChecks(unittest.TestCase):
         rows = [(c, f, m, *fl, *ml) for c, f, m, fl, ml in cases]
         actual = [list(map(int, line.split())) for line in self.run_probe('--candidates', rows)]
         self.assertEqual(actual, expected)
+
+    def test_remove_learned_line_matches_original_bytes(self):
+        """Native remove_learned_line drops the first candidate matching a
+        learned skill's line base ($491D), exactly as $14:$47C7 does."""
+        rom = self.rom
+        base_of = [rom[0x14 * 0x4000 + (0x491D - 0x4000) + i] for i in range(256)]
+        rng = random.Random(0x47C7)
+        cases = []
+        for _ in range(2000):
+            learned = rng.randrange(256)
+            candidates = [rng.choice((255, 255, rng.randrange(218))) for _ in range(25)]
+            cases.append((learned, candidates))
+        # Deliberate hits: the line base present twice, present once, absent.
+        for base in (0, 3, 6, 20, 40, 80):
+            for learned in range(0xDA):
+                if base_of[learned] == base:
+                    cases.append((learned, [base, base, 7, 9] + [255] * 21))
+                    cases.append((learned, [7, 9, base] + [255] * 22))
+                    cases.append((learned, [7, 9, 11] + [255] * 22))
+                    break
+        expected = [original_remove_learned(rom, learned, cand) for learned, cand in cases]
+        rows = [(*cand, learned) for learned, cand in cases]
+        actual = [list(map(int, line.split())) for line in self.run_probe('--remove-learned', rows)]
+        for case, want, got in zip(cases, expected, actual):
+            self.assertEqual(got, want, f'learned/candidates={case}')
 
     def test_skill_learner_matches_original_bytes(self):
         """Native `level >= requirement` equals the ROM's `level + 1` test

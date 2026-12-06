@@ -52,6 +52,35 @@ impl Opponent {
     }
 }
 impl Game {
+    /// A new opponent's current HP: the row's HP, or in an ordinary battle
+    /// (`DB73` = 0) `$51:$4A61`'s draw between three quarters and all of it.
+    /// `$51:$47E0` calls `$4A61`, which reads `C89A:C899` without stepping it.
+    pub(crate) fn opponent_start_hp(&self, hp: i32, ordinary: bool) -> i32 {
+        let hp = hp.max(1);
+        if !ordinary {
+            return hp;
+        }
+        let word = self.rng.rom().swapped();
+        i32::from(crate::combat_rules::jittered_opponent_hp(hp as u16, word)).max(1)
+    }
+    /// `$51:$494C`: an opponent's `DB93` roll, 1 when `C899` is below `$19`,
+    /// `$80` or `$E6` for the species' ratio class 1, 2 or 3 and always 0 for
+    /// class 0 (no draw). Slot `slot`'s byte at `$F7F4` + `slot` is 1 for a
+    /// `DB93` of 0 (a male), the case `$51:$4A00` rewrites Ahhh for.
+    pub(crate) fn roll_opponent_flag(&mut self, slot: usize, id: usize) {
+        let threshold = match species(ENEMIES[id].species_id).female_ratio {
+            0 => None,
+            1 => Some(0x19),
+            2 => Some(0x80),
+            _ => Some(0xe6),
+        };
+        let female = threshold.is_some_and(|limit| self.rng.byte() < limit);
+        self.story.set(0xf7f4 + slot as u16, u8::from(!female));
+    }
+    /// Whether opponent `slot` has a `DB93` of 0 ([`Self::roll_opponent_flag`]).
+    pub fn opponent_is_male(&self, slot: usize) -> bool {
+        self.story.get(0xf7f4 + slot as u16) != 0
+    }
     pub fn opponent_count(&self) -> usize {
         usize::from(self.story.get(0xf700)).clamp(1, 3)
     }
@@ -135,6 +164,7 @@ impl Game {
     /// (text tiles `$0B`-`$0D`, `$0B` + the earlier slots of its species)
     /// when another opponent, standing or not, shares the species. The
     /// encounter lines (`$7D7F` alone) use the bare name.
+    // `$57:$6D5A` is an unreachable bank-$57 copy of `$50:$7D7F`; this follows the latter.
     pub fn opponent_name(&self, slot: usize) -> String {
         let species_of = |s: usize| ENEMIES[self.opponent(s).id].species_id;
         let mine = species_of(slot);
@@ -231,11 +261,12 @@ impl Game {
         self.story.set(0xf700, enemies.len() as u8);
         self.story.set(0xf7f2, 1);
         self.story.set(0xf701, 0);
+        let ordinary = self.story.get(0xda09) == 0 && !self.boss_encounter;
         for (i, &id) in enemies.iter().enumerate() {
             let e = ENEMIES[id];
             Opponent {
                 id,
-                hp: e.stats.hp.max(1),
+                hp: self.opponent_start_hp(e.stats.hp, ordinary),
                 mp: e.stats.mp,
                 ailments: Ailments::NONE,
                 attack: 0,
@@ -247,6 +278,10 @@ impl Game {
                 wards: Wards::default(),
             }
             .write(&mut self.story, i);
+            // Slot 0's roll came with `start_battle`.
+            if i > 0 {
+                self.roll_opponent_flag(i, id);
+            }
         }
     }
 }

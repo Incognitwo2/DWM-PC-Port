@@ -91,6 +91,7 @@ fn ramming_scales_with_target_hp_and_recoils() {
 #[test]
 fn kamikaze_leaves_the_actor_at_one_hp_or_faints() {
     let (mut g, _dir) = battle_game();
+    g.rng = Rng::seeded(0);
     g.party[0].hp = 40;
     g.use_skill(0x3e, 0, false);
     assert_eq!(g.party[0].hp, 1);

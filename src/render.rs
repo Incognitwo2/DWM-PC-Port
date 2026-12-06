@@ -592,6 +592,7 @@ impl Canvas<'_> {
             }
         }
     }
+    /// `$04:$4081` (world-space) / `$04:$40A7` (screen-space): `< $10` via `$04:$4126`, `$10..$8F` via bank `$10`, `>= $90` via bank `$11`.
     fn rom_sprite(&mut self, x: i32, y: i32, id: usize, frame: usize, monster: bool, flip: bool) {
         let sprites = if monster {
             ROM_MONSTER_SPRITES
@@ -616,6 +617,11 @@ impl Canvas<'_> {
                 );
             }
         }
+    }
+    /// `$04:$40A7` → `$04:$40CD` screen-space OAM metasprite emitter: `OAM Y = hC5 + dy + 16`,
+    /// `OAM X = hC3 + dx + 8`, `tile = hC9 + dtile`, `attr = hCA ^ dattr`, terminator `$80`, max `$28` entries.
+    fn rom_screen_sprite(&mut self, cx: i32, cy: i32, id: usize, frame: usize, monster: bool) {
+        self.rom_sprite(cx - 8, cy - 16, id, frame, monster, false);
     }
     /// The spirit birth's sparkles (`$02:$6A80` via `$0D91`): pieces of
     /// (dy, dx, tile) on OBJ tiles `$70`/`$74` with palette 2, X-mirrored
@@ -679,6 +685,7 @@ impl Canvas<'_> {
             0xf1..=0xf3 => {
                 let at = 0xf790 + (npc.sprite - 0xf1) as u16 * 2;
                 let id = usize::from(u16::from_le_bytes([g.story.get(at), g.story.get(at + 1)]));
+                // `$14:$400F`/`$14:$4849` map an enemy id to its species; here `ENEMIES[id].species_id` is that lookup.
                 (ENEMIES[id.min(ENEMIES.len() - 1)].species_id, true)
             }
             id => (id, false),
@@ -1030,7 +1037,8 @@ impl Canvas<'_> {
             }
         }
     }
-    /// `$01:$5FA0`: each `D793` record not yet taken, and a taken chest while
+    /// `$01:$5FA0` (`$04:$400F` world-space `$401D` metasprite draw via `$0D91`; `$04:$4016` screen-space via `$04:$40CD`):
+    /// each `D793` record not yet taken, and a taken chest while
     /// its countdown is odd, as a 16×16 object (`$04:$402C`: tiles +0..3
     /// top-left, top-right, bottom-left, bottom-right).
     fn floor_objects(&mut self, g: &Game, vx: i32, vy: i32) {
@@ -1535,6 +1543,7 @@ impl Canvas<'_> {
                 .and_then(|s| s.foes.get(i).copied())
                 .unwrap_or(foe.hp);
             // `$5F:$4B6A` blinks the struck portrait by erasing its tiles.
+            // `$58:$5749`: fallen foes' portraits are skipped (hp == 0 draws nothing).
             if hp > 0 && g.battle_anim.hidden_slot() != Some(i) {
                 self.monster_portrait(column * 8, 48 + dy, ENEMIES[foe.id].species_id);
             }
@@ -1761,6 +1770,22 @@ impl Canvas<'_> {
         } else {
             self.fill(0, 0, 160, 144, PAPER);
         }
+        // `$51:$6655`/`$66F3`: the INFO screen of the chosen monster
+        // (`$07:$6468` page 1) takes the whole screen.
+        if g.pending_join
+            .as_ref()
+            .is_some_and(|j| j.stage == JoinStage::Info)
+            && let Some(m) = g.join_info_monster()
+        {
+            self.fill(0, 0, 160, 144, PAPER);
+            if m.egg {
+                self.window(56, 0, 13, 5);
+                self.ui_text(64, 8, "EGG");
+            } else {
+                self.info_page(m);
+            }
+            return;
+        }
         // Window `$2E07`: 20x5 at row 13, lines on rows 14 and 16, typed
         // a letter every other frame.
         self.window(0, 104, 20, 5);
@@ -1775,7 +1800,10 @@ impl Canvas<'_> {
         }
         let last = g.message_last_page();
         if let Some(join) = g.pending_join.as_ref().filter(|_| last)
-            && matches!(join.stage, JoinStage::Release | JoinStage::Swap)
+            && matches!(
+                join.stage,
+                JoinStage::Release | JoinStage::Swap | JoinStage::ReleaseMenu | JoinStage::SwapMenu
+            )
         {
             let choices = g.join_choices();
             let shown = 5usize;
@@ -1789,6 +1817,24 @@ impl Canvas<'_> {
                 }
             }
         }
+        // `$61F9`/`$658A`/`$67F0`: the two-option box over the list or the
+        // text window (labels are the port's).
+        if let Some(join) = g.pending_join.as_ref().filter(|_| last) {
+            let options = match join.stage {
+                JoinStage::Kind => vec!["MONSTER", "EGG"],
+                _ => g.join_menu(),
+            };
+            if !options.is_empty() {
+                self.window(80, 48, 10, 6);
+                for (row, label) in options.iter().enumerate() {
+                    let y = 56 + row as i32 * 16;
+                    self.ui_text(96, y, label);
+                    if row == join.menu {
+                        self.ui_text(88, y, ">");
+                    }
+                }
+            }
+        }
         // ROM0 `$064C`: a page waiting for a button blinks `$EA` against the
         // border's `$EE` in column 10 of the bottom row (`C8A4` bit 4).
         if !g.message_runs_on() && g.message_frames & 16 == 0 {
@@ -1798,12 +1844,12 @@ impl Canvas<'_> {
     /// The naming screen (`$09:$6120`, src/naming.rs).
     fn naming(&mut self, g: &Game, n: &crate::naming::NameEntry) {
         self.fill(0, 0, 160, 144, self.ui_color(1));
-        // `$6120` sets object `$0403` at ($21, $19) to the monster (`C8F4`),
+        // `$09:$612B` sets object `$0403` (`$04:$40A7` → `$04:$40CD`) at ($19, $21) to the monster (`C8F4`),
         // stepping its frame on `C8A4` bit 4.
         let frame = usize::from(g.story.frame & 16 != 0);
         match n.species {
-            Some(species) => self.rom_sprite(16, 8, species, frame, true, false),
-            None => self.rom_sprite(16, 8, 0x5e, frame, false, false),
+            Some(species) => self.rom_screen_sprite(0x19, 0x21, species, frame, true),
+            None => self.rom_screen_sprite(0x19, 0x21, 0x5e, frame, false),
         }
         // `$627B`: the gender sign at column 4, row 3.
         if n.species.is_some() {

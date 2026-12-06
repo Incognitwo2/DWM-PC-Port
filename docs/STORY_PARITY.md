@@ -41,7 +41,7 @@ all jump targets (including those of the branch ops listed here).
 | `$14`/`$15` | `$5B79`/`$5B8F` | jump / jump if byte equals | verified (translation): `$15` reads live game state through `Game::event_ram` for the party count `CA8D` and Terry's pixel position `FF92`/`FF95` |
 | `$16` | `$5BD4` | refresh party sprites and BG (`$2518`, `$25F1`) | approximated (no-op; the port redraws every frame) |
 | `$17` | `$5BDB` | bedroom: swap two VRAM tile rows | **verified** (translation): only in map `$2F` on screen (`C925`) 4 or 5, it swaps tiles `$36/$37`↔`$38/$39` and `$60/$61`↔`$62/$63` (the wardrobe door); the port shows the pre-swapped pictures while `FFF0` is set. Each GreatLog use opens and closes the wardrobe within one cutscene |
-| `$18` | `$5C14` | join enemy `arg` to the roster/party | unused by any script |
+| `$18` | `$5C14` | join enemy `arg` to the roster/party | **verified** (oracle; unused by GreatLog scripts) |
 | `$19` | `$5C6D` | wait for queued moves | verified |
 | `$1C` | `$5D1A` | actor animation code | **verified** (translation; `tests/story_events.rs`): the code becomes the queue slot's mode. Terry runs 1, 3, 4, 6, 7 and `$1A` (`$4453`); NPCs run 1, 2, 4, 5 and 8–`$19` (`$45C3`). Any other code is an empty move that ends at once and clears the NPC's record +5 bits 0/6. Every code GreatLog uses has its handler: Terry's 7 (`$4931`, Y table plus 2 px left each update) and `$1A` (`$55A9`, turns with its counter), and NPC `$17` (`$50C6`, the `$18` hop going left) |
 | `$1D`/`$1E`/`$22` | `$5D4B`/`$5D53`/`$5E87` | keep facing / double-speed moves | verified |
@@ -55,10 +55,10 @@ all jump targets (including those of the branch ops listed here).
 | `$28`/`$2C` | `$5F67`/`$6064` | jump if roster / bag full | verified (translation) |
 | `$29` | `$5F9A` | gift enemy `arg` to the farm | verified (`test_rom_creation.py`) |
 | `$2A` | `$5FDB` | give item | verified (translation) |
-| `$2B` | `$6002` | jump if a level-10+ monster has a fixed name | unused by any script |
+| `$2B` | `$6002` | jump if a level-10+ monster has a fixed name | **verified** (oracle; unused by GreatLog scripts) |
 | `$2D` | `$6093` | party-monster chatter: table `$60F4[family]` (`$03:$4461` byte 0), index = personality (`$01:$4C58`: `CB25`×9 + `CB26`×3 + `CB28`, each `$C0`+/`$40`+/else → 0/1/2) | **verified** (oracle runs `$6093`, `$03` entry 1 and `$01:$4C58`) |
 | `$2E` | `$61E0` | rock-paper-scissors: Goopi's hand for game `arg`, round `D9DF` (`$620D`) | **verified** (oracle; five-round test) |
-| `$30`/`$32` | `$6253`/`$62DD` | jump if party HP ≥ 100 / species `$AF` | unused by any script |
+| `$30`/`$32` | `$6253`/`$62DD` | jump if party slot Attack (`$CB19`) ≥ 100 / species `$AF` | **verified** (oracle; unused by GreatLog scripts) |
 | `$31` | `$62AB` | jump if ≥ 100 species ever owned | **verified** (oracle) |
 | `$33` | `$6332` | add gold | verified (translation) |
 | `$34` | `$634F` | jump if party slot knows a lightning skill | **verified** (oracle) |

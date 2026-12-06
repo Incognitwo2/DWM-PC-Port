@@ -222,7 +222,7 @@ impl Game {
     /// `$5670`/`$56A6` (CHECK, party included) and `$5AB4`/`$5AEE`
     /// (SEPARATE, farm only): the records holding monsters (`C8DB` = 0) or
     /// eggs (1).
-    fn kind_records(&self, eggs: bool, with_party: bool) -> Vec<u8> {
+    pub(crate) fn kind_records(&self, eggs: bool, with_party: bool) -> Vec<u8> {
         let party = self.party.iter().filter(|_| with_party);
         let mut v: Vec<u8> = party
             .chain(&self.reserve)

@@ -1305,3 +1305,65 @@ fn the_wardrobe_swap_only_acts_on_the_bedroom_screens() {
     run(&mut g);
     assert_eq!(g.story.get(0xfff0), 0);
 }
+
+#[test]
+fn unused_event_ops_18_2b_30_32_match_rom_behavior() {
+    use dwm_port::game::PartyMonster;
+    use dwm_port::story::{encode_rom_name, fixed_name_matches};
+
+    // Op $18 ($04:$5C14): joins into party (< 3), then farm, then overwrites slot 19.
+    let (mut g, _dir) = new_game();
+    g.story.enabled = true;
+    let initial = g.party.len();
+    g.run_story_command(0x4000, 0x18, [1, 0, 0, 0]).unwrap();
+    assert_eq!(g.party.len(), initial + 1);
+    while g.party.len() < 3 {
+        g.run_story_command(0x4000, 0x18, [1, 0, 0, 0]).unwrap();
+    }
+    assert_eq!(g.party.len(), 3);
+    g.run_story_command(0x4000, 0x18, [1, 0, 0, 0]).unwrap();
+    assert_eq!(g.party.len(), 3);
+    assert_eq!(g.reserve.len(), 1);
+    while g.party.len() + g.reserve.len() < 20 {
+        g.reserve.push(PartyMonster::from_enemy(1));
+    }
+    g.run_story_command(0x4000, 0x18, [2, 0, 0, 0]).unwrap();
+    assert_eq!(g.party.len() + g.reserve.len(), 20);
+
+    // Op $2B ($04:$6002): fixed-name check on level-10+ non-egg monsters.
+    let target = [0x67, 0x85, 0x42, 0x8d, 0x26, 0xf0, 0xf0, 0xf0];
+    assert!(!fixed_name_matches(&[(true, 10, target)]));
+    assert!(!fixed_name_matches(&[(false, 9, target)]));
+    assert!(!fixed_name_matches(&[(
+        false,
+        10,
+        encode_rom_name("Slime")
+    )]));
+    assert!(fixed_name_matches(&[(false, 10, target)]));
+
+    // Op $30 ($04:$6253): jump iff party slot Attack >= 100.
+    g.party[0].stats.attack = 99;
+    g.story.pc = 0x4006;
+    g.run_story_command(0x4000, 0x30, [0, 0x5555, 0, 0])
+        .unwrap();
+    assert_eq!(g.story.pc, 0x4006);
+    g.party[0].stats.attack = 100;
+    g.run_story_command(0x4000, 0x30, [0, 0x5555, 0, 0])
+        .unwrap();
+    assert_eq!(g.story.pc, 0x5555);
+    assert_eq!(g.story.get(0xd8e1), 0);
+    assert_eq!(g.story.get(0xc180), 0x02);
+
+    // Op $32 ($04:$62DD): jump iff party slot species == $AF (JewelBag).
+    g.party[0].species = 0xae;
+    g.story.pc = 0x4006;
+    g.run_story_command(0x4000, 0x32, [0, 0x6666, 0, 0])
+        .unwrap();
+    assert_eq!(g.story.pc, 0x4006);
+    g.party[0].species = 0xaf;
+    g.run_story_command(0x4000, 0x32, [0, 0x6666, 0, 0])
+        .unwrap();
+    assert_eq!(g.story.pc, 0x6666);
+    assert_eq!(g.story.get(0xd8e1), 0);
+    assert_eq!(g.story.get(0xc180), 0x02);
+}

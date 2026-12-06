@@ -190,7 +190,13 @@ impl Game {
                 let stage = self.pending_join.as_ref().map(|j| j.stage);
                 if last && !self.battle_anim.busy() {
                     match stage {
-                        Some(JoinStage::Release | JoinStage::Swap) if up(key) || down(key) => {
+                        Some(
+                            JoinStage::Release
+                            | JoinStage::Swap
+                            | JoinStage::Kind
+                            | JoinStage::ReleaseMenu
+                            | JoinStage::SwapMenu,
+                        ) if up(key) || down(key) => {
                             self.move_join_cursor(down(key));
                             return;
                         }

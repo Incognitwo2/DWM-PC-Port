@@ -52,6 +52,13 @@ fn main() {
                 );
                 list.map(|c| c.to_string()).join(" ")
             }
+            // 25 candidates, then a learned skill id: the candidates with the
+            // first match of that skill's line base dropped ($14:$47C7).
+            "--remove-learned" => {
+                let mut list = bytes(&v[0..25]);
+                b::remove_learned_line(&mut list, v[25] as usize);
+                list.map(|c| c.to_string()).join(" ")
+            }
             // level, 6 stats, 8 learned, 25 candidates
             "--learn" => {
                 let m = PartyMonster {

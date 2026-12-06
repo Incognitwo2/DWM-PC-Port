@@ -150,6 +150,94 @@ class RomStoryEventChecks(unittest.TestCase):
                       *cpu.mem[0xd9d9:0xd9df],*cpu.mem[0xda03:0xda09]]
             self.assertEqual(list(map(int,line.split())),expected,(seed,runs,levels))
 
+    def test_unused_event_ops_match_the_original_handlers(self):
+        rom=(ROOT/'Dragon_Warrior_Monsters.gbc').read_bytes()
+        probe=Path(os.environ.get('DWM_COMBAT_PROBE',ROOT/'target/debug/combat-probe'))
+        if not probe.exists():self.skipTest('Run make check to build the native probe')
+
+        # $04:$6253 (op $30: Attack $CB19 >= 100) and $04:$62DD (op $32: species $AF).
+        op_cases=[
+            (0x30,slot,0x5555,party)
+            for slot in (0,1,2,3)
+            for party in ([],[(1,99)],[(1,100)],[(1,50),(2,101),(3,200)])
+        ]+[
+            (0x32,slot,0x5555,party)
+            for slot in (0,1,2,3)
+            for party in ([],[(0xae,10)],[(0xaf,10)],[(1,10),(0xaf,10),(0xb0,10)])
+        ]
+        run=subprocess.run([str(probe),'--event-op'],capture_output=True,text=True,check=True,
+            input=''.join(' '.join(map(str,[op,a0,a1,len(p)]+[x for s,atk in p for x in (s,atk)]))+'\n'
+                          for op,a0,a1,p in op_cases))
+        for (op,a0,a1,party),line in zip(op_cases,run.stdout.splitlines(),strict=True):
+            cpu=LeafCpu(rom,4)
+            handler=word(rom,4,0x5620+op*2)
+            cpu.set_word(0xd8d5,0)
+            cpu.mem[0xca8d]=len(party)
+            for i,(sp,atk) in enumerate(party):
+                cpu.mem[0xca8e+i]=i
+                base=0xcac1+i*0x95
+                cpu.mem[base]=2
+                cpu.mem[base+9]=sp
+                cpu.set_word(base+0x58,atk)
+            args=[a0,a1];nxt={'pc':0x4006}
+            def arg(c):
+                idx=c.word(0xd8d5)
+                c.set_pair(0,args[idx-1] if 1<=idx<=len(args) else 0)
+            cpu.stubs.update({0x71ef:arg,0x7212:lambda c:nxt.__setitem__('pc',c.pair(0)),
+                              0x55f5:lambda _:None,0x0c80:lambda _:None})
+            cpu.run(handler,60000)
+            expected=[nxt['pc'],cpu.mem[0xd8e1],0x02 if nxt['pc']==a1 else 0,
+                      cpu.mem[0xd8e1] if nxt['pc']==a1 else 0]
+            self.assertEqual(list(map(int,line.split())),expected,(op,a0,party))
+
+        # $04:$6002 (op $2B: level-10+ fixed name $04:$605C, including ld b,8 clobber).
+        target=list(rom[4*0x4000+0x605c-0x4000:4*0x4000+0x6064-0x4000])
+        other=[0x24,0x25,0x26,0x27,0xf0,0xf0,0xf0,0xf0]
+        near=target[:-1]+[0xf1]
+        cases_2b=[
+            [],
+            [(0,10,target)],
+            [(1,10,target)],
+            [(0,9,target)],
+            [(0,10,other),(0,10,target)],
+            [(0,10,near)]*8+[(0,10,target)],
+            [(0,10,near)]*10+[(0,10,target)],
+        ]
+        run2=subprocess.run([str(probe),'--event-2b'],capture_output=True,text=True,check=True,
+            input=''.join(' '.join(map(str,[len(r)]+[x for egg,lv,nm in r for x in (egg,lv,*nm)]))+'\n'
+                          for r in cases_2b))
+        for roster,line in zip(cases_2b,run2.stdout.splitlines(),strict=True):
+            cpu=LeafCpu(rom,4)
+            cpu.set_word(0xd8d5,0)
+            for i,(egg,lv,nm) in enumerate(roster):
+                base=0xcac1+i*0x95
+                cpu.mem[base]=1 if egg else 2
+                cpu.mem[base+0x4b]=lv
+                cpu.mem[base+1:base+9]=bytes(nm)
+            matched={'ok':0}
+            cpu.stubs.update({0x71ef:lambda _:None,0x7212:lambda _:matched.__setitem__('ok',1),
+                              0x55f5:lambda _:None})
+            cpu.run(0x6002,60000)
+            self.assertEqual(int(line),matched['ok'],roster)
+
+        # $04:$5C14 (op $18: join enemy to roster/party).
+        for party_len,occupied in [(0,0),(2,2),(3,3),(2,20),(3,20)]:
+            cpu=LeafCpu(rom,4)
+            cpu.set_word(0xd8d5,0)
+            cpu.mem[0xca8d]=party_len
+            for i in range(occupied):
+                cpu.mem[0xcac1+i*0x95]=2
+            cpu.stubs.update({0x71ef:lambda c:c.set_pair(0,0x0042),0x10:lambda _:None})
+            cpu.run(0x5c14,60000)
+            expected_slot=19 if occupied>=20 else occupied
+            self.assertEqual(cpu.word(0xda12),0x0042)
+            self.assertEqual(cpu.mem[0xda14],expected_slot)
+            if party_len<3:
+                self.assertEqual(cpu.mem[0xca8d],party_len+1)
+                self.assertEqual(cpu.mem[0xca8e+party_len],expected_slot)
+            else:
+                self.assertEqual(cpu.mem[0xca8d],3)
+
     def test_level_cap_and_full_health_checks_match_the_original_handlers(self):
         rom=(ROOT/'Dragon_Warrior_Monsters.gbc').read_bytes()
         probe=Path(os.environ.get('DWM_COMBAT_PROBE',ROOT/'target/debug/combat-probe'))

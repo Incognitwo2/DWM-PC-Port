@@ -50,8 +50,8 @@ Still unverified or approximate:
   `$DB07` bit 4 has no native state.
 - `$53:$5622-$5677` is the generic per-target step, so easy dodge precedes every
   handler. The port gates strikes (Whistle, StepGuard and MapMagic among them)
-  and Ramming/Kamikaze (`easily_dodges`, no recoil or self-KO). Ahhh (`$DD`) and
-  CALLEVIL (`$AB`) are not native battle skills, and whether the confused strikes
+  and Ramming/Kamikaze (`easily_dodges`, no recoil or self-KO). Ahhh as `$DD`
+  is native since `$51:$4A00` (`src/bank51_map.rs`); CALLEVIL (`$AB`) is not a native battle skill, and whether the confused strikes
   (`$99`/`$9A`, `$519A`) pass through this step is unverified.
 - Bred offspring inherit all four bytes through `$16:$41FF` (see the egg
   record under breeding), with no roll. The carry of the sum is lost, so two
@@ -104,7 +104,11 @@ tactic's table: CHARGE `$70A9`, MIXED `$70C9`, CAUTIOUS `$70E9` and COMMAND
 four rows, `$DB9B[slot]` picks 0 below 10, 1 below 20, 2 below 30, else 3.
 Each tendency saturates at 0 and `$FF` (`$7092`). CHARGE adds 2-10 to physical
 and 1-4 to the fourth tendency, with −1 status; MIXED and CAUTIOUS do the same
-for status and support; COMMAND takes 1-2 off the fourth tendency.
+for status and support; COMMAND takes 1-2 off the fourth tendency. COMMAND
+trains only in a PLAN round (`$DD72` = `$81`), the other tactics always; the
+obey path only, so a disobeying slot skips it. Ported
+(`combat_rules::tactic_training`, checked against the cartridge's `$6FD2` in
+`tests/test_rom_tactic_training.py`).
 
 **Escape training** (`$50:$590C`). A successful RUN (`$5808`) moves each
 standing party member's four tendencies by a row of `$59B6`, picked like the
@@ -113,7 +117,7 @@ and evasion −10/−5/−3/−2 by band; the high-evasion rows take (−8/−6/
 −15/−10/−5/−3), saturating at 0. Ported (`combat_rules::escape_training`,
 checked on the emulator in `tests/battle_menu.rs`).
 
-Not ported: tactic training, BadMeat's roster flag, and wildness for gift
+Not ported: BadMeat's roster flag, and wildness for gift
 monsters and the starter (left at 0).
 
 ## Bank `$57` action AI

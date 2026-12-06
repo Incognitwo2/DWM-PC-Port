@@ -520,9 +520,9 @@ impl Game {
             .map_or(self.gate_boss().join_eid, join_swap)
     }
 }
-/// `$16:$5E38`/`$04:$6EB3`: the coliseum team for a party level. The
+/// `$16:$5E38`/`$04:$6EB3` (`$04:$6F13`, `$04:$6F35`): the coliseum team for a party level. The
 /// thresholds 4, 10, 16 ... 46 pick a base and range; each of the three ids is
-/// `base + C899 % range` after a `$12D0` step (`$5EC9`, `$1DFB`).
+/// `base + C899 % range` after a `$00:$12D0` step (`$16:$5EC9`, `$00:$1DFB`).
 pub fn coliseum_team(rng: &mut RomRng, level: u8) -> [usize; 3] {
     const BANDS: [(u8, u8, u8); 8] = [
         (4, 0x02, 9),
@@ -574,7 +574,8 @@ impl Game {
         self.load_coliseum_match(first);
     }
     /// `DA02` = 2 and `DA03`-`DA08` for the fight, and `$5DC6`'s `D7CA`
-    /// records: species + `$10` (`$14:$01` → `DA18`) and flag 1 for each.
+    /// records (`$04:$6E41` / `$04:$6EA9`): species + `$10` (`$16:$5E2E`: `$14:$01` → `DA18`) and flag 1 for each.
+    // `$14:$4016`: the ROM monster-record creator these coliseum teams go through; the port fills the story records directly.
     fn load_coliseum_match(&mut self, team: [usize; 3]) {
         self.story.set(0xda02, 2);
         for (i, &id) in team.iter().enumerate() {
@@ -641,9 +642,13 @@ impl SpecialRoom {
 pub fn special_room(rng: &mut RomRng, row: usize, contents: usize) -> SpecialRoom {
     let kind = select_index(rng, &FLOOR_TYPE_SELECTION2[row]);
     let mut chests = None;
+    // `$16:$5C45`, `$16:$5ED8`: the stale `C899 % 3` picks the layout.
     let three = |rng: &RomRng, rooms: [(usize, i32, i32); 3]| rooms[usize::from(rng.high() % 3)];
     let (map, x, y) = match kind {
         0 | 1 => {
+            // `$16:$5C42` (treasure) draws `$16:$6DB0` → `$16:$6DC1`: eight
+            // chests through `$16:$5FC0`; `$16:$5CB9` (rare chest) fills
+            // `D9CF` with `$FF` and `$16:$6DDB` places one rare item.
             let mut c = [0xff; 8];
             if kind == 0 {
                 for chest in &mut c {
@@ -656,6 +661,7 @@ pub fn special_room(rng: &mut RomRng, row: usize, contents: usize) -> SpecialRoo
             chests = Some(c);
             three(rng, [(0x5a, 4, 4), (0x5b, 4, 4), (0x5c, 6, 4)])
         }
+        // `$16:$5CCB` (forest `$53`), `$16:$5CEC` (`$51`), `$16:$5D0D` (`$50`).
         2 => (0x53, 4, 6),
         3 => (0x51, 4, 6),
         4 => (0x50, 4, 6),
@@ -761,6 +767,8 @@ fn pick_piece(rng: &mut RomRng, required: u8, forbidden: u8) -> u8 {
     }
     15
 }
+/// `$16:$7033` (far entry 9): the piece's collision table, `$16:$7896`, or
+/// `$16:$7A96` when `C93F` = 2.
 fn tile_class(floor: &MazeFloor, screen: u8, x: u8, y: u8) -> u8 {
     let tiles = if floor.shape == 2 {
         &MAZE_COLLISION_TILES_B
@@ -805,7 +813,8 @@ fn pick_spot(
     }
     None
 }
-/// `$16:$6C96`: the 3x3 around a blocking spot must stay passable.
+/// `$16:$6C96`: the 3x3 around a blocking spot must stay passable. `$16:$6955`
+/// samples it into `C0B0`-`C0B8` with `$16:$6D99` (tile class `$0C`-`$0E` = 0).
 fn passable(floor: &MazeFloor, screen: u8, x: u8, y: u8) -> bool {
     let b = |dx: i8, dy: i8| {
         let class = tile_class(
@@ -968,6 +977,10 @@ pub fn generate_maze_floor(
         return floor;
     }
 }
+/// `$16:$6432`: up to 15 tries per object. A pick is re-drawn once for the
+/// stairs screen, the arrival screen and a used screen, then rejected when it
+/// is the stairs (`$16:$68C6`), the arrival (`$16:$68EA`), shares a cell with
+/// an object (`$16:$690E`, `$16:$6924`), the NPC screen or a full screen.
 fn place_items(rng: &mut RomRng, floor: &mut MazeFloor, contents: usize) {
     let row = FLOOR_TYPE_SELECTION3[contents];
     let mut count = row[9].wrapping_add(crate::rng::div8(rng.high(), row[10].wrapping_add(1)).1);

@@ -37,6 +37,7 @@ pub fn is_special(id: usize) -> bool {
             | 0x57
             | 0x66
             | 0x70
+            | 0xdd
             | 0x74..=0x77
             | 0x7a
             | 0x7f..=0x8c
@@ -192,6 +193,7 @@ impl Game {
         f(&mut a);
         self.set_who_ailments(w, a);
     }
+    // `$57:$4136`/`$57:$4192`/`$57:$41EE`/`$57:$42A6` are the base maxHP/maxMP/ATK/AGL getters read here.
     pub(crate) fn who_base(&self, w: Who) -> Stats {
         match w {
             Party(i) => self.party[i].stats,
@@ -999,6 +1001,11 @@ impl Game {
                 self.update_wards(actor, |w| w.states |= ST_TRANSFORMED);
                 result.push_str(&format!(" {}", rom_text(0xa0, &self.who_name(t), "", &a)));
             }
+            // `$52:$4E6D`: Ahhh for a male monster (`$51:$4A00`) strikes.
+            0xdd => {
+                let Some(t) = single_foe(self) else { return };
+                self.confused_strike(actor, t, id, result);
+            }
             0x70 | 0x7a => {
                 let Some(t) = single_foe(self) else { return };
                 if self.iron_stops(actor, t, id, result) {
@@ -1376,8 +1383,14 @@ impl Game {
                 }
             }
             0xab => {
+                let struck = !foes.is_empty();
                 for t in foes {
                     self.who_strike(actor, t, id, result);
+                }
+                // `$52:$4FB9` sets `$DB08` bit 0 on a strike at a standing
+                // foe; `$57:$7C44` then picks message `$DF` (action `$AB`).
+                if struck {
+                    result.push_str(&rom_line(0xdf, ""));
                 }
             }
             0xac => {

@@ -42,13 +42,30 @@ fn cleared_by_a_script(flag: u16) -> bool {
         .any(|bank| bank.windows(4).any(|w| w == [0x02, 0xff, a, b]))
 }
 
+/// The INFO/SEND and INFO/RELEASE boxes open on INFO (`$C8E0` is cleared by
+/// `$51:$651E`, and `$51:$65B9` sends only when the cursor reached `$81`),
+/// so a driver that presses A alone cycles SwapMenu → Info → Swap forever.
+/// Move the cursor down to SEND/RELEASE first.
+fn press_message_key(g: &mut Game) {
+    let box_on_info = g.pending_join.as_ref().is_some_and(|j| {
+        matches!(j.stage, JoinStage::SwapMenu | JoinStage::ReleaseMenu) && j.menu == 0
+    });
+    if box_on_info {
+        g.handle_key(dwm_port::input::DOWN);
+    } else {
+        g.handle_key(13);
+    }
+}
 fn until(g: &mut Game, target: Scene) {
     for _ in 0..40000 {
         assert!(g.story.error.is_none(), "{:?}", g.story.error);
         if g.scene == target {
             return;
         }
-        if g.scene == Scene::Message || !g.story.pages.is_empty() {
+        if g.scene == Scene::Message {
+            press_message_key(g);
+        }
+        if !g.story.pages.is_empty() {
             g.handle_key(13);
         }
         g.tick_story();
@@ -62,7 +79,10 @@ fn idle(g: &mut Game) {
     for _ in 0..60000 {
         assert!(g.story.error.is_none(), "{:?}", g.story.error);
         answer_save_prompt(g);
-        if g.scene == Scene::Message || !g.story.pages.is_empty() {
+        if g.scene == Scene::Message {
+            press_message_key(g);
+        }
+        if !g.story.pages.is_empty() {
             g.handle_key(13);
         }
         g.tick_story();

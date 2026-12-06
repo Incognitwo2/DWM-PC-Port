@@ -46,6 +46,7 @@ impl Rng {
     }
     /// The refreshed `$C899:$C89A` as the ROM's rolls read it: `$C899` in the
     /// low byte (`ld l,[C899]; ld h,[C89A]`).
+    // `$58:$5C3E` is the bank RNG wrapper this mirrors; `$58:$5C18` is the link shared-seed stream (link play not ported).
     pub fn word(&mut self) -> u16 {
         self.rom.next_swapped()
     }

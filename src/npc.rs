@@ -399,7 +399,7 @@ const NAME_TEXT: u8 = 0xf1;
 pub const GATE_SCRIPT_MAP: usize = 0x70;
 /// `$0x:$2482` caps for max HP, max MP, attack, defense, agility, intelligence.
 const STAT_CAPS: [u16; 6] = [999, 999, 999, 999, 511, 255];
-/// `$04:$69A9` (event `$52`): three master opponents. The party's level sum
+/// `$04:$69A9` (event `$52`, per-slot level sum `$04:$6A4E`): three master opponents. The party's level sum
 /// plus one, divided by 20 and capped at 7, picks a `$6A3C` base; each member
 /// adds `C899 & 15` after its own `$12D0` call.
 pub fn master_team(rng: &mut crate::rng::RomRng, levels: &[u8]) -> [usize; 3] {
@@ -407,7 +407,7 @@ pub fn master_team(rng: &mut crate::rng::RomRng, levels: &[u8]) -> [usize; 3] {
     let base = MASTER_TEAM_BASES[usize::from((sum + 1) / 20).min(7)];
     [(); 3].map(|_| base + usize::from(rng.next_high() & 15))
 }
-/// `$04:$6BDF` (event `$59`): the first stat whose weighted value (agility
+/// `$04:$6BDF` (event `$59`, weighted stat diffs `$04:$6D29`/`$04:$6D35`/`$04:$6D40` and `$04:$6D4A`): the first stat whose weighted value (agility
 /// doubled, intelligence quadrupled) is not above any later one.
 pub fn medicine_stat(stats: [u16; 6]) -> usize {
     let w = |i: usize| u32::from(stats[i]) * [1, 1, 1, 1, 2, 4][i];
@@ -544,7 +544,7 @@ impl Game {
                 }
             }
             0x54 | 0x57 => {
-                // $6ACE: item C899 % 37 + 1; $6B73: $13 + C899 % 5.
+                // `$04:$6ACE`: item C899 % 37 + 1; `$04:$6B73`: $13 + C899 % 5.
                 let item = if op == 0x54 {
                     usize::from(crate::rng::div8(roll, 37).1) + 1
                 } else {
@@ -563,7 +563,7 @@ impl Game {
                 }
             }
             0x55 => {
-                // $6AFA: a random bag item is taken.
+                // `$04:$6AFA`: a random bag item is taken.
                 let count = self.bag.len().min(20) as u8;
                 self.story.set(0xd8e1, count);
                 if count > 0 {
@@ -575,7 +575,7 @@ impl Game {
                 }
             }
             0x56 => {
-                // $6B3A: a tenth of the 24-bit purse.
+                // `$04:$6B3A`: a tenth of the 24-bit purse.
                 let tax = self.gold() / 10;
                 self.story.set(0xd8e1, u8::from(tax != 0));
                 if tax > 0 {

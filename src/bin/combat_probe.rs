@@ -21,6 +21,7 @@ fn main() {
         }
         return;
     }
+    let mut home_mem = vec![0u8; 0x10000];
     for line in io::stdin().lock().lines() {
         let line = line.expect("stdin");
         if line.trim().is_empty() {
@@ -699,6 +700,19 @@ fn main() {
                     v[8] as u8,
                 )
             ),
+            // `$57:$6FD2` tactic training: tactic, four tendencies, level →
+            // the four trained tendencies (physical status support evasion).
+            "--tactic-training" => {
+                let out = r::tactic_training(
+                    v[0] as u8,
+                    [v[1] as u8, v[2] as u8, v[3] as u8, v[4] as u8],
+                    v[5],
+                );
+                println!(
+                    "{}",
+                    out.iter().map(u8::to_string).collect::<Vec<_>>().join(" ")
+                )
+            }
             // class, then (alive, HP, DEF) for party slots 0-2, then the
             // `$C899` rolls: prints the target and the rolls used.
             "--enemy-target" => {
@@ -765,6 +779,7 @@ fn main() {
             ),
             "--rain" => println!("{}", r::rain_slash_damage(v[0], v[1] as u8)),
             "--family" => println!("{}", r::family_bonus(v[0])),
+            "--wildhp" => println!("{}", r::jittered_opponent_hp(v[0] as u16, v[1] as u16)),
             "--mega" => println!("{}", r::mega_magic_damage(v[0], v[1], v[2] as u16)),
             "--debuff" => println!(
                 "{}",
@@ -993,6 +1008,229 @@ fn main() {
                     g.story.get(0xc181),
                     word(0xda03),
                     g.party.len()
+                );
+            }
+            // op arg0 arg1 n (species attack)*n: run one event command directly.
+            "--event-op" => {
+                let mut g = probe_game();
+                g.story.enabled = true;
+                g.story.active = true;
+                g.story.pc = 0x4006;
+                for slot in v[4..].chunks(2).take(v[3] as usize) {
+                    let mut m = dwm_port::game::PartyMonster::from_enemy(1);
+                    m.species = slot[0] as usize;
+                    m.stats.attack = slot[1];
+                    g.party.push(m);
+                }
+                g.run_story_command(0x4000, v[0] as usize, [v[1] as u16, v[2] as u16, 0, 0])
+                    .expect("event op");
+                println!(
+                    "{} {} {} {}",
+                    g.story.pc,
+                    g.story.get(0xd8e1),
+                    g.story.get(0xc180),
+                    g.story.get(0xc181)
+                );
+            }
+            // n (egg level b0..b7)*n: test $04:$6002 fixed-name match.
+            "--event-2b" => {
+                let roster: Vec<(bool, i32, [u8; 8])> = v[1..]
+                    .chunks(10)
+                    .take(v[0] as usize)
+                    .map(|c| {
+                        let raw: [u8; 8] = std::array::from_fn(|i| c[2 + i] as u8);
+                        (c[0] != 0, c[1], raw)
+                    })
+                    .collect();
+                println!("{}", u8::from(dwm_port::story::fixed_name_matches(&roster)));
+            }
+            "--home-store-digit" => {
+                let (hl, a) = (v[0] as u16, v[1] as u8);
+                let (next, new_a) = dwm_port::home_bank::store_digit(&mut home_mem, hl, a);
+                println!(
+                    "{} {} {} {}",
+                    home_mem[hl as usize], home_mem[next as usize], next, new_a
+                );
+            }
+            "--home-fill4" => {
+                let (hl, a) = (v[0] as u16, v[1] as u8);
+                let next = dwm_port::home_bank::fill4(&mut home_mem, hl, a);
+                println!(
+                    "{} {} {} {} {} {}",
+                    home_mem[hl as usize],
+                    home_mem[hl.wrapping_add(1) as usize],
+                    home_mem[hl.wrapping_add(2) as usize],
+                    home_mem[hl.wrapping_add(3) as usize],
+                    next,
+                    a
+                );
+            }
+            "--home-rot2" => {
+                let (d, a, zero, carry) = dwm_port::home_bank::rot2(v[0] as u8);
+                println!("{} {} {} {}", d, a, u8::from(zero), u8::from(carry));
+            }
+            "--home-bump-cd90" => {
+                home_mem[0xCD90] = v[0] as u8;
+                println!("{}", dwm_port::home_bank::bump_cd90(&mut home_mem));
+            }
+            "--home-jump-target" => {
+                let (hl, lo, hi) = (v[0] as u16, v[1] as u8, v[2] as u8);
+                home_mem[hl as usize] = lo;
+                home_mem[hl.wrapping_add(1) as usize] = hi;
+                println!(
+                    "{}",
+                    dwm_port::home_bank::indirect_jump_target(&home_mem, hl)
+                );
+            }
+            "--home-vblank" => {
+                println!("{}", dwm_port::home_bank::VBLANK_VECTOR_TARGET);
+            }
+            "--home-slot" => {
+                println!("{}", dwm_port::home_bank::far_call_slot(v[0] as u16));
+            }
+            "--home-save-frame" => {
+                let (af, bc, de, hl) = (v[0] as u16, v[1] as u16, v[2] as u16, v[3] as u16);
+                let mut stack = vec![0xFFFFu16];
+                dwm_port::home_bank::save_frame(&mut stack, af, bc, de, hl);
+                println!(
+                    "{}",
+                    stack
+                        .iter()
+                        .map(|x| x.to_string())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                );
+            }
+            "--home-restore-frame" => {
+                let (af, bc, de, hl) = (v[0] as u16, v[1] as u16, v[2] as u16, v[3] as u16);
+                let mut stack = vec![0xFFFFu16];
+                dwm_port::home_bank::save_frame(&mut stack, af, bc, de, hl);
+                let (rh, rd, rc, ra) = dwm_port::home_bank::restore_frame(&mut stack);
+                println!("{} {} {} {}", rh, rd, rc, ra);
+            }
+            "--home-stat-busy" => {
+                println!("{}", u8::from(dwm_port::home_bank::stat_busy(v[0] as u8)));
+            }
+            "--home-lcdc-set-bit6" => {
+                println!("{}", dwm_port::home_bank::lcdc_set_bit6(v[0] as u8));
+            }
+            "--home-lcdc-clear-high" => {
+                println!("{}", dwm_port::home_bank::lcdc_clear_high(v[0] as u8));
+            }
+            "--home-hram-1227" => {
+                let (a, init_0f, init_ff) = (v[0] as u8, v[1] as u8, v[2] as u8);
+                home_mem[0xFF0F] = init_0f;
+                home_mem[0xFFFF] = init_ff;
+                dwm_port::home_bank::hram_write_1227(&mut home_mem, a);
+                println!("{} {}", home_mem[0xFF0F], home_mem[0xFFFF]);
+            }
+            "--home-bump-c85a" => {
+                home_mem[0xC85A] = v[0] as u8;
+                println!("{}", dwm_port::home_bank::bump_c85a(&mut home_mem));
+            }
+            "--home-hram-11de" => {
+                let (init_0f, init_ff) = (v[0] as u8, v[1] as u8);
+                home_mem[0xFF0F] = init_0f;
+                home_mem[0xFFFF] = init_ff;
+                dwm_port::home_bank::hram_mask_11de(&mut home_mem);
+                println!("{} {}", home_mem[0xFF0F], home_mem[0xFFFF]);
+            }
+            "--home-lcdc-stat-127f" => {
+                let (a, init_stat, init_lcdc) = (v[0] as u8, v[1] as u8, v[2] as u8);
+                home_mem[0xFF02] = init_stat;
+                home_mem[0xFF01] = init_lcdc;
+                dwm_port::home_bank::lcdc_stat_127f(&mut home_mem, a);
+                println!("{} {}", home_mem[0xFF02], home_mem[0xFF01]);
+            }
+            "--home-fill-bc" => {
+                let (hl, a, bc) = (v[0] as u16, v[1] as u8, v[2] as u16);
+                let span = 0x100 + bc.max(1) as usize;
+                for i in 0..span {
+                    home_mem[(hl.wrapping_add(i as u16)) as usize] = 0xA0u8.wrapping_add(i as u8);
+                }
+                let next = dwm_port::home_bank::fill_bc(&mut home_mem, hl, a, bc);
+                println!(
+                    "{} {} {}",
+                    next,
+                    home_mem[hl as usize],
+                    home_mem[hl.wrapping_add(bc.max(1)) as usize]
+                );
+            }
+            "--home-div-e" => {
+                let (hl, a, e) = (v[0] as u16, v[1] as u8, v[2] as u8);
+                home_mem[hl as usize] = 0xCD;
+                let (next, remainder) = dwm_port::home_bank::div_e(&mut home_mem, hl, a, e);
+                println!("{} {} {}", next, home_mem[hl as usize], remainder);
+            }
+            "--home-clamp-add-e" => {
+                let (hl, init, e, c) = (v[0] as u16, v[1] as u8, v[2] as u8, v[3] as u8);
+                home_mem[hl as usize] = init;
+                println!(
+                    "{} {}",
+                    dwm_port::home_bank::clamp_add_e(&mut home_mem, hl, e, c),
+                    home_mem[hl as usize]
+                );
+            }
+            "--home-clamp-sub-e" => {
+                let (hl, init, e, c) = (v[0] as u16, v[1] as u8, v[2] as u8, v[3] as u8);
+                home_mem[hl as usize] = init;
+                println!(
+                    "{} {}",
+                    dwm_port::home_bank::clamp_sub_e(&mut home_mem, hl, e, c),
+                    home_mem[hl as usize]
+                );
+            }
+            "--home-shl3-add" => {
+                let (hl, a) = (v[0] as u16, v[1] as u8);
+                println!("{}", dwm_port::home_bank::shl3_add(hl, a));
+            }
+            "--home-shl1-load" => {
+                let (hl, a, lo, hi) = (v[0] as u16, v[1] as u8, v[2] as u8, v[3] as u8);
+                let address = hl.wrapping_add((a as u16 * 2) & 0xFF);
+                home_mem[address as usize] = lo;
+                home_mem[address.wrapping_add(1) as usize] = hi;
+                let (_, word) = dwm_port::home_bank::shl1_load(&home_mem, hl, a);
+                println!("{} {}", address, word);
+            }
+            "--home-de1c-gate" => {
+                let (de1c, de1f) = (v[0] as u8, v[1] as u8);
+                home_mem[0xDE1C] = de1c;
+                home_mem[0xDE1F] = de1f;
+                let mut stack = vec![0xFFFFu16, 0xC003];
+                let (pc, af) = dwm_port::home_bank::de1c_de1f_gate(&home_mem, &mut stack);
+                println!("{} {}", pc, af);
+            }
+            "--home-rst00-shuffle" => {
+                let (b, c, l, a) = (v[0] as u8, v[1] as u8, v[2] as u8, v[3] as u8);
+                let (d, e, nl, nb) = dwm_port::home_bank::rst00_shuffle(b, c, l, a);
+                println!("{} {} {} {}", d, e, nl, nb);
+            }
+            "--home-lcdc-wait-c8a1" => {
+                let (lcdc, c8a1) = (v[0] as u8, v[1] as u8);
+                home_mem[0xC8A1] = c8a1;
+                home_mem[0xFF40] = 0;
+                let (busy, bgp) = dwm_port::home_bank::lcdc_wait_c8a1(&mut home_mem, lcdc);
+                println!("{} {}", u8::from(busy), bgp);
+            }
+            "--home-vblank-store" => {
+                let (hl, a, lcdc) = (v[0] as u16, v[1] as u8, v[2] as u8);
+                home_mem[hl as usize] = 0xFF;
+                let (busy, stored) = dwm_port::home_bank::vblank_store(&mut home_mem, hl, a, lcdc);
+                println!("{} {}", u8::from(busy), stored);
+            }
+            "--home-vblank-store-inc" => {
+                let (hl, a, lcdc) = (v[0] as u16, v[1] as u8, v[2] as u8);
+                home_mem[hl as usize] = 0xFF;
+                let (busy, next, stored) =
+                    dwm_port::home_bank::vblank_store_inc(&mut home_mem, hl, a, lcdc);
+                println!("{} {} {}", u8::from(busy), next, stored);
+            }
+            "--home-store-de26" => {
+                let (b, c) = (v[0] as u8, v[1] as u8);
+                dwm_port::home_bank::store_de26_de27(&mut home_mem, b, c);
+                println!(
+                    "{} {} {}",
+                    home_mem[0xDE26], home_mem[0xDE27], home_mem[0xDE28]
                 );
             }
             "" => println!("{}", r::physical_damage(v[0], v[1], v[2] as u16, v[3] != 0)),

@@ -104,6 +104,7 @@ impl Game {
         match id {
             HEAL | HEAL_MORE | HEAL_ALL => living_hurt(target),
             HEAL_US | HEAL_US_ALL => (0..self.party.len()).any(living_hurt),
+            // `$14:$7D00`/`$14:$7D03`: the target-alive checks (revive needs hp == 0, heals need hp > 0).
             VIVIFY | REVIVE => target_m.is_some_and(|m| m.hp == 0),
             ANTIDOTE => target_m.is_some_and(|m| m.hp > 0 && m.ailments.poisoned()),
             CURSE_OFF => target_m.is_some_and(|m| m.hp > 0 && m.ailments.has(Ailments::CURSED)),
@@ -186,7 +187,7 @@ impl Game {
                 lines.join(" ")
             }
             VIVIFY => {
-                // `$7E1E`: bit 0 of the last RNG byte fails the revival.
+                // `$14:$7E1E`: bit 0 of the last RNG byte fails the revival.
                 if self.rng.byte() & 1 != 0 {
                     return text(0x05, "", &name(self, target), "");
                 }
@@ -234,7 +235,7 @@ impl Game {
             _ => String::new(),
         }
     }
-    /// `$7D55`/`$7D6D`/`$7DB7`: 30 + r % 11, 75 + r % 16, 90 + r % 31;
+    /// `$14:$7D55`/`$14:$7D6D`/`$14:$7DB7`: 30 + r % 11, 75 + r % 16, 90 + r % 31;
     /// HealAll and HealUsAll restore everything. `$22A0` caps at the maximum.
     fn field_heal(&mut self, id: usize, i: usize) {
         let s = SKILLS[id];

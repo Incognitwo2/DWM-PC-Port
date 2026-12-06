@@ -46,9 +46,15 @@
 - `src/wipe.rs` — Battle entry tile wipes (`$13:$7366`).
 - `src/cinema.rs` — Recorded bank `$02` cinemas, spirit birth, staff roll, and `TO BE CONTINUED` prompt.
 
+### Bank `$00` Home Routines
+- `src/home_cpu.rs` — `Home` register-and-memory model with SM83 ALU helpers; writes below `$8000` and calls outside the ported set are logged as events for the oracle.
+- `src/home_bank.rs` — Earlier per-function bank `$00` leaf ports (checked by `tests/test_rom_home_leaf.py`).
+- `src/home_routines.rs` — Remaining bank `$00` ports (slot/record lookups, stat arithmetic, LZ and fades, party sprites, sound engine and command interpreter, wave RAM, OAM builder, frame body and vectors) and the name table `dispatch` used by `home-probe`.
+
 ### Oracle Probe Binaries (`src/bin/`)
 - `src/bin/combat_probe.rs` — Line-protocol CLI exposing `combat_rules` to Python ROM-oracle tests.
 - `src/bin/breeding_probe.rs` — Line-protocol CLI exposing `breeding` rules to Python ROM-oracle tests.
+- `src/bin/home_probe.rs` — Runs one bank `$00` port from `home_routines::dispatch` on seeded registers and RAM and prints registers, RAM diff, and event log (`tests/test_rom_home_routines.py`).
 
 ## Python Tools (`tools/`)
 - **Build & Emitters**: `cargo_binary.py` reads Cargo's executable paths for Make. `build.rs` invokes `emit_rust_data.py`, which coordinates the audio, effect, graphics, and story emitters.

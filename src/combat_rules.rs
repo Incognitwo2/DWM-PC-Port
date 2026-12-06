@@ -140,6 +140,7 @@ pub fn fed_join_score(score: u16, power: u16, bad: bool) -> u16 {
         .wrapping_add(if bad { 5 } else { power })
         .min(if bad { 1024 } else { 1600 })
 }
+// `$14:$4821`: per-stat creation roll (base*(205+r%51)/256); AGL is not rolled by the ROM, matching callers here.
 pub fn created_stat(base: u16, byte: u8) -> u16 {
     ((u32::from(base) * (205 + u32::from(byte) % 52)) >> 8) as u16
 }
@@ -249,6 +250,7 @@ pub fn attack_lands(
         43
     }
 }
+// `$58:$5662` builds the agility key, `$58:$55B9`/`$58:$55BE` and `$58:$56CF` apply the `$55`/`$56` adjustments; priority skills set `$600` (`$58:$5561`). Ported below.
 pub fn turn_order_key(agility: u16, action: usize, word: u16) -> u16 {
     let agl = i32::from(agility).max(1);
     let span = 1 + agl / 4 + agl / 16;
@@ -370,6 +372,7 @@ pub fn tendency_first_pass(action: usize) -> Option<(usize, bool, u8)> {
 /// Second pass `$58:$5BC4–$5C0A`: battle cry or BladeD's status-row guard.
 pub fn tendency_second_pass(action: usize) -> Option<(usize, bool, u8)> {
     match action {
+        // `$58:$5B02`: the 0x90 row of the tendency second pass.
         0x90 => Some((TENDENCY_STATUS, false, ROUND_BLADE_GUARD)),
         0..=0x11 | 0x3a | 0x44..=0x51 | 0x55..=0x69 | 0xd6..=0xd9 => {
             Some((TENDENCY_EVASION, true, ROUND_BATTLE_CRY))
@@ -1002,6 +1005,60 @@ pub fn escape_succeeds(
 pub fn escape_holds(state: [u8; 8]) -> bool {
     state[0] & 0xd0 != 0 || state[3] & 0x3f != 0 || state[5] & 0xc0 != 0
 }
+/// `$58:$6794`-`$67BA`: the target walk. After setting `$DB4D` = 0, `$DB4E` = 2
+/// and the bank `$54` entry-0 far call, it advances the cursor until the
+/// cursor's slot is absent (`$2FA5` clears carry) or `cursor & 3` = 2, unless
+/// `$DB4C & 3` is already 1 (no walk).
+pub fn battle_target_walk(db4c: u8, mut cursor: u8, present: impl Fn(u8) -> bool) -> u8 {
+    if db4c & 3 == 1 {
+        return cursor;
+    }
+    loop {
+        if !present(cursor) || cursor & 3 == 2 {
+            return cursor;
+        }
+        cursor = cursor.wrapping_add(1);
+    }
+}
+/// `$58:$6737`-`$6791`: resolve a battle slot's action target. For the hero's
+/// item slot (`$DB88` = `$10`) with a target code in `$C2`-`$C6` and item
+/// id >= 4, it walks the side's three slots from `item_id & 4` to the first
+/// slot that is absent and not held, else the first absent slot, else none;
+/// `$6792` is the 2-byte `ld d,c; ret` that seeds the walk. A target code
+/// outside `$C2`-`$C6`, or any other slot, runs the `$6794` walk.
+pub fn resolve_battle_target(
+    slot: u8,
+    target_code: u8,
+    item_id: u8,
+    db07: &[u8],
+    present: impl Fn(u8) -> bool,
+    walk: impl Fn(u8) -> u8,
+) -> Option<u8> {
+    if slot != 0x10 || !(0xc2..0xc7).contains(&target_code) {
+        return Some(walk(target_code));
+    }
+    if item_id < 4 {
+        return None;
+    }
+    let mut c = item_id & 4;
+    let mut d = 0xff_u8;
+    let mut b = 3_u8;
+    loop {
+        if !present(c) {
+            if d == 0xff {
+                d = c; // `$6792`: ld d,c.
+            }
+            if db07.get(c as usize * 8).is_none_or(|&x| x & 0xc0 == 0) {
+                return Some(c);
+            }
+        }
+        c = c.wrapping_add(1);
+        b = b.wrapping_sub(1);
+        if b == 0 {
+            return (d != 0xff).then_some(d);
+        }
+    }
+}
 /// `$58:$441B`: the party slot an opponent of AI class `class` (`$DD0B`)
 /// targets, from each party slot's (alive, HP, DEF). Class 0 takes living
 /// slot `C899 % count` (`$642C`). Class 2 first sorts the living slots by
@@ -1088,6 +1145,7 @@ pub fn disobeys(wild: u8, tendencies: [u8; 4], tactic: usize, byte: u8) -> bool 
     if wild >= 0xf0 {
         return true;
     }
+    // `$57:$78CE`: tendency / 10.
     let tenth = |v: u8| v / 10;
     // `$78D4`: the ordered group's tendency / 10 (none under COMMAND).
     let ordered = match tactic {
@@ -1137,6 +1195,7 @@ pub fn disobeys(wild: u8, tendencies: [u8; 4], tactic: usize, byte: u8) -> bool 
 /// `$57:$7F5F`: what a disobedient monster does instead: Daze (`$98`) when no
 /// physical, status or support tendency reaches `$3F`; Attack when physical
 /// does and is not below the other two; otherwise Defence (`$8D`).
+// `$57:$7FC2`: the action a disobedient monster picks.
 pub fn disobedient_action(tendencies: [u8; 4]) -> usize {
     let physical = tendencies[TENDENCY_PHYSICAL];
     let status = tendencies[TENDENCY_STATUS];
@@ -1177,6 +1236,7 @@ pub fn ai_class(intelligence: u16, opponent: bool) -> u8 {
 }
 /// One battle slot as the action AI reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// `$57:$4567`/`$57:$45EA`: per-slot AI record fields (skills, tendencies) this struct mirrors.
 pub struct AiSlot {
     /// `$2FA5`: present and not fainted.
     pub alive: bool,
@@ -1348,6 +1408,7 @@ fn ai_rank(scores: &mut [u8; 3]) -> [u8; 3] {
     if best < scores[2] {
         rank.swap(0, 2);
     }
+    // `$57:$73A5`/`$57:$73B1`: rank tie-breaks that add 30 to the first score.
     if rank[1] == 1 || rank[2] == 1 {
         scores[0] = scores[0].wrapping_add(30);
     }
@@ -1359,6 +1420,7 @@ fn ai_rank(scores: &mut [u8; 3]) -> [u8; 3] {
 /// `$77B4`: CAUTIOUS guards when an opponent's ATK reaches half the actor's
 /// HP plus DEF, or when the actor's ATK reaches no opponent's half max HP plus
 /// DEF. Ordinary opponents and slots 3/7 never guard here.
+// `$57:$77F5`/`$57:$7828`: guard decision.
 fn ai_should_guard(input: &AiInput) -> bool {
     if input.slot & 3 == 3 || input.slot & 4 != 0 {
         return false;
@@ -1403,6 +1465,7 @@ pub fn ai_attack_weight(input: &AiInput) -> u8 {
         if me.attack < need {
             break;
         }
+        // `$58:$6918`: the weight add saturates at 255.
         weight = weight.saturating_add(10);
     }
     if me.state[1] & 0x0c != 0 || me.state[4] & 0x03 != 0 {
@@ -1452,6 +1515,7 @@ pub fn ai_action(
     let mut mem = [
         scores[0], scores[1], scores[2], rank[0], rank[1], rank[2], 3,
     ];
+    // `$57:$77A4`: cautious-tactic check.
     let cautious = input.tactic == TACTIC_CAUTIOUS;
     let me = &input.slots[input.slot];
     let skill = |k: usize| input.skills[k];
@@ -1673,4 +1737,96 @@ pub fn escape_training(tendencies: [u8; 4], level: i32) -> [u8; 4] {
         *value = value.saturating_add_signed(delta);
     }
     out
+}
+
+/// `$57:$70A9`/`$70C9`/`$70E9`/`$7109`: the tactic-training rows for CHARGE,
+/// MIXED, CAUTIOUS and COMMAND — four columns (physical, status, support,
+/// evasion) by eight rows, four by level and four more when evasion is high.
+const TACTIC_TRAINING: [[[i8; 4]; 8]; 4] = [
+    [
+        [7, -1, 0, 3],
+        [5, -1, 0, 2],
+        [3, -1, 0, 1],
+        [2, -1, 0, 1],
+        [10, -1, 0, 4],
+        [7, -1, 0, 3],
+        [5, -1, 0, 2],
+        [5, 0, 0, 1],
+    ],
+    [
+        [0, 7, -2, 3],
+        [0, 5, -2, 2],
+        [0, 4, -1, 1],
+        [0, 3, -1, 1],
+        [0, 10, -3, 4],
+        [0, 7, -2, 3],
+        [0, 5, -1, 2],
+        [0, 5, 0, 1],
+    ],
+    [
+        [-2, 0, 7, 3],
+        [-2, 0, 5, 2],
+        [-1, 0, 4, 1],
+        [-1, 0, 3, 1],
+        [-2, 0, 10, 4],
+        [-2, 0, 7, 3],
+        [-1, 0, 5, 2],
+        [0, 0, 5, 1],
+    ],
+    [
+        [0, 0, 0, -1],
+        [0, 0, 0, -2],
+        [0, 0, 0, -2],
+        [0, 0, 0, -1],
+        [0, 0, 0, -1],
+        [0, 0, 0, -2],
+        [0, 0, 0, -2],
+        [0, 0, 0, -1],
+    ],
+];
+
+/// `$57:$6FD2`: after an obedient roll in the command phase of a menu round,
+/// a party slot's four tendencies (`$DC44`/`$DC4C`/`$DC54`/`$DC5C`) move by the
+/// tactic's row — CHARGE `$70A9`, MIXED `$70C9`, CAUTIOUS `$70E9`, COMMAND
+/// `$7109` — picked by its level band (0 below 10, 1 below 20, 2 below 30, else 3)
+/// plus four when its evasion (`$DC5C`) is `$97` or more. `$7092` saturates each
+/// tendency at 0 and `$FF`.
+pub fn tactic_training(tactic: u8, tendencies: [u8; 4], level: i32) -> [u8; 4] {
+    let band = match level {
+        ..10 => 0,
+        10..20 => 1,
+        20..30 => 2,
+        _ => 3,
+    };
+    let row = TACTIC_TRAINING[(tactic & 0x03) as usize][band
+        + if tendencies[TENDENCY_EVASION] >= 0x97 {
+            4
+        } else {
+            0
+        }];
+    let mut out = tendencies;
+    for (value, delta) in out.iter_mut().zip(row) {
+        *value = value.saturating_add_signed(delta);
+    }
+    out
+}
+
+/// `$51:$5363`: three quarters of the way there, `v/2 + v/4 + v/16`
+/// (floors taken one shift at a time, in 16 bits).
+pub fn opponent_hp_floor(v: u16) -> u16 {
+    let half = v >> 1;
+    half.wrapping_add(half >> 1).wrapping_add(half >> 3)
+}
+
+/// `$51:$4A61`, which `$51:$47E0` runs on a new opponent's current HP in an
+/// ordinary battle (`$DB73` = 0): the HP lands between `$5363(hp)` and `hp`
+/// (exclusive), `$5363(hp) + (C89A:C899 mod (hp - $5363(hp)))`. The ROM loops
+/// forever when the span is 0 (`hp` = 0), so that case is left alone.
+pub fn jittered_opponent_hp(hp: u16, word: u16) -> u16 {
+    let floor = opponent_hp_floor(hp);
+    let span = hp.wrapping_sub(floor);
+    if span == 0 {
+        return hp;
+    }
+    floor.wrapping_add(word % span)
 }

@@ -38,6 +38,7 @@ TABLE_ROW_COUNTS = {
         'special_recipes': SPECIAL_COUNT,
         'family_recipes': SPECIES_COUNT + 1,
         'skill_line_base': 256,
+        'breed_preview_named': 215,
         'created_gender': ENEMY_COUNT,
     },
     'items': {'items': ITEM_COUNT},
@@ -178,6 +179,7 @@ def main():
           [dict(parent1=r['parent1'],parent2=r['parent2'],minimum_plus=r['minimum_plus'],result=r['result'],plus_modifier=r['plus_modifier']) for r in docs['breeding']['special_recipes']])
     table('FAMILY_RECIPES','FamilyRecipe',[('parent1','i32'),('parent2','i32')], [dict(parent1=r['parent1'] if r['parent1'] is not None else -1,parent2=r['parent2'] if r['parent2'] is not None else -1) for r in docs['breeding']['family_recipes']])
     out.append(f"pub static SKILL_LINE_BASE: [u8;256] = {literal(docs['breeding']['skill_line_base'])};")
+    out.append(f"pub static BREED_PREVIEW_NAMED: [u8;215] = {literal(docs['breeding']['breed_preview_named'])};")
     out.append(f"pub static CREATED_GENDER: [u8;{len(docs['breeding']['created_gender'])}] = {literal(docs['breeding']['created_gender'])};")
     names=docs['breeding']['created_names']
     out.append(f"pub static CREATED_NAMES: [(usize,&str);{len(names)}] = [" + ','.join(f"({n['eid']},{literal(n['nickname'])})" for n in names) + "];")

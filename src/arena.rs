@@ -86,7 +86,7 @@ impl Game {
     /// `$50:$66D3`, after an arena battle (`$643D`, `D999` 0 or 1): the
     /// next match's team `$E0` + 3 × (class × 3 + match) (`DA03`-`DA08`,
     /// `DA02` = 2), its master `D7CA` from `$6778` (the same words as bank
-    /// `$04`'s `$5E22`, which the port reads) and `$6766`'s species + `$10`
+    /// bank `$04`'s `$5E22`, which the port reads; `$04:$5E10` maps enemy id to `DA18 + $10`) and `$6766`'s species + `$10`
     /// for the field sprites (`D7CC`-`D7D1`, here the aliases at `$F790`).
     pub fn setup_arena_actors(&mut self) {
         let class = usize::from(self.story.get(0xd9ce)).min(9);
@@ -111,6 +111,12 @@ impl Game {
             [first, first + 1, first + 2]
         };
         self.start_formation(&team);
+        // `$51:$4769` restores no poison or curse in an arena match
+        // (`DB73` = 2); `$4AF0` then writes the clean state back.
+        for m in &mut self.party {
+            m.ailments
+                .clear(Ailments::POISON | Ailments::POISON_AIR | Ailments::CURSED);
+        }
         self.story.set(0xf770, 1);
         self.story.services = true;
     }

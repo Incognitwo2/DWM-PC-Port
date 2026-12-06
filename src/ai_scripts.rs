@@ -1423,7 +1423,8 @@ fn unless_any_vulnerable(v: &View, s: &mut Script, test: impl Fn(usize) -> bool)
 fn class2(input: &AiInput) -> bool {
     input.class == 2
 }
-/// Record byte 1's high nibble (`$DC64`); 0 for an empty slot.
+/// Record byte 1's high nibble (`$DC64`); 0 for an empty slot. `$51:$4A28`
+/// stores it for each known skill at battle setup; the port reads it on demand.
 fn group_of(id: u8) -> u8 {
     if id == 0xff {
         0
@@ -1487,6 +1488,7 @@ pub fn totals(input: &AiInput, group: u8, id: u8, scratch: &mut Scratch) -> (u8,
     };
     let v = View { input, id };
     for &at in *list {
+        // `$57:$78CA`: dispatch of the handler for each script address.
         if PORTED.contains(&at) {
             handler(&v, &mut s, at);
         }

@@ -56,7 +56,9 @@ pub fn rom_line(id: u8, subject: &str) -> String {
 /// `$5A50`; ids from `$DA` through `$5AD2`'s table `$5AE1`), and the line
 /// `DB4C` unless it is `$FF`.
 pub fn announcement(id: usize, actor: &str, skill: &str, target: &str) -> String {
-    // `$FF` opens with no line (the handler prints its own).
+    // `$FF` opens with no line (the handler prints its own). `$DD` announces
+    // like Ahhh (`$70`).
+    let id = if id == 0xdd { 0x70 } else { id };
     match ANNOUNCEMENTS.get(id).copied().unwrap_or(0x22) {
         0xff => String::new(),
         message => format!(" {}", rom_text(message, actor, skill, target)),
@@ -108,6 +110,10 @@ fn spell_blocked(ailments: Ailments, s: Skill) -> bool {
     ailments.has(Ailments::STOP_SPELL) && (s.damage_class == 4 || matches!(s.category >> 4, 2 | 3))
 }
 pub fn battle_skill_supported(id: usize) -> bool {
+    // `$DD` is Ahhh as `$51:$4A00` rewrites it for a male monster.
+    if id == 0xdd {
+        return true;
+    }
     if id >= 218 {
         return false;
     }
@@ -245,11 +251,20 @@ fn enemy_skill_cost(id: usize, mp: i32) -> Option<i32> {
         (cost <= mp).then_some(cost)
     }
 }
+/// `$51:$4A00`, run by `$51:$499F` at battle setup on a slot whose `DB93` is 0
+/// (a male monster): the list's Ahhh (`$70`, a stun) becomes `$DD`, a halved
+/// strike costing 2 MP. The opponents' `$19`/`$2A`/`$97` rewrites (`$4A1F`,
+/// `$4A22`, `$4A25`) change no behavior here: `$19`/`$DA` share a handler, and
+/// `$DC` is `$2A` aimed at the caster, as [`Game::enemy_cast_ward`] does.
+pub fn setup_skill_id(id: usize, male: bool) -> usize {
+    if id == 0x70 && male { 0xdd } else { id }
+}
 /// The battle SKIL list (`$50:$4975`/`$49D8`): the monster's skills in slot
 /// order up to the first empty slot (`D9F6`), four a page.
 pub fn available_skills(m: &PartyMonster) -> Vec<usize> {
     let mut result = vec![];
     for id in m.learned_skills {
+        let id = setup_skill_id(id, !m.female);
         if !battle_skill_supported(id) {
             break;
         }
@@ -882,6 +897,7 @@ impl Game {
     /// 0 a lone monster, 1 a gang (any party, or opponents of one species),
     /// 2 a mixed group. Outside link play a party gang is named after the
     /// target itself (`$58:$59DC`).
+    // `$58:$5942`/`$58:$59CF` classify a side as single/same-species/mixed group for message text; ported here.
     fn group_class(&self, party: bool) -> (usize, String) {
         if party {
             let living: Vec<_> = self.party.iter().filter(|m| m.hp > 0).collect();
@@ -2107,7 +2123,9 @@ impl Game {
             let base = self.who_base(w);
             let (known, ranks, kind) = match w {
                 Who::Party(i) => (
-                    self.party[i].learned_skills,
+                    self.party[i]
+                        .learned_skills
+                        .map(|k| setup_skill_id(k, !self.party[i].female)),
                     self.party[i].resistance_ranks(),
                     self.party[i].species,
                 ),
@@ -2115,6 +2133,8 @@ impl Game {
                     let id = self.opponent(s).id;
                     let mut known = [0xff; 8];
                     known[..4].copy_from_slice(&ENEMIES[id].skills);
+                    let male = self.opponent_is_male(s);
+                    known = known.map(|k| setup_skill_id(k, male));
                     let kind = ENEMIES[id].species_id;
                     (known, species(kind).resistances, kind)
                 }
@@ -2697,6 +2717,7 @@ impl Game {
         // through `$53:$47B2`: both confused strikes carry bit 0 of their
         // `$54:$4013` record byte 2 (`$DCFC`), so `$58:$5498` re-runs their
         // targeting: HitEnemy (`$58:$642C`) the actor's opposite side, HitAlly
+        // `$58:$63EC` counts living battlers for the `C899 % count` pick.
         // (`$6479`) its own side, taking living battler `C899 % count`.
         // `$53:$49DC` first: an actor whose INT is below 20 (`$DD0B` = 0,
         // `$51:$47A5`) keeps its fainted target, so the strike lands on no
@@ -2761,16 +2782,28 @@ impl Game {
     /// stats and the slot-2 cut (`$61EC`), no critical or accuracy roll. The
     /// result is `$82`/`$83`, or `$B6`/`$B7` when nothing gets through
     /// (`$54EA` mode `$A8`); a hit may wake or unconfuse (`$5F29`).
-    fn confused_strike(&mut self, actor: Who, target: Who, action: usize, text: &mut String) {
+    pub(crate) fn confused_strike(
+        &mut self,
+        actor: Who,
+        target: Who,
+        action: usize,
+        text: &mut String,
+    ) {
         let attack = self.who_base(actor).attack;
         let (defense, _) = self.who_defense_agility(target);
         let word = self.rng.word();
-        let damage = rules::physical_damage(attack, defense, word, target == Who::Party(2));
+        let mut damage = rules::physical_damage(attack, defense, word, target == Who::Party(2));
+        // `$52:$4E6D` (Ahhh as `$DD`) halves the damage (`$6B43`) and shows
+        // `$CA` instead of `$B6` when nothing gets through.
+        let ahhh = action == 0xdd;
+        if ahhh {
+            damage /= 2;
+        }
         let party = matches!(target, Who::Party(_));
         let name = self.who_name(target);
         if damage == 0 {
             text.push_str(&rom_line(
-                rules::failure_message(0xb6, action as u8, party),
+                rules::failure_message(if ahhh { 0xca } else { 0xb6 }, action as u8, party),
                 &name,
             ));
             return;
@@ -2862,6 +2895,7 @@ impl Game {
             1 => (false, true),
             _ => (true, true),
         };
+        // `$58:$53CF` is the `D9ED` command dispatcher and `$58:$541E` far-calls the `$57` AI; the loop below does both per slot. `$58:$5A20` (forced-command hook) runs only when `C88B` != 0, never in battle, so it is deliberately not modelled.
         // `$58:$53DF`-`$5495` fixes the commands slot by slot (`$DB88` 0-7).
         // Each slot draws in turn: the obedience byte (`$57:$7A16`, every
         // monster that `$2F76` passes and is not confused), the action AI
@@ -2907,6 +2941,7 @@ impl Game {
             }
             let free = self.rom_free(Who::Party(i));
             let mut ai_pick = !ordered;
+            let mut obeyed = false;
             if free && !self.party[i].ailments.has(Ailments::CONFUSED) {
                 let byte = self.rng.byte();
                 let m = &self.party[i];
@@ -2929,6 +2964,18 @@ impl Game {
                         // `$6EF4` drops the order (`$DCEC` = `$FF`).
                         ai_pick = true;
                     }
+                } else {
+                    obeyed = true;
+                }
+            }
+            // `$57:$6FD2`: an obedient slot in the menu trains its four
+            // tendencies on its tactic's row; `$7092` saturates each at 0 and
+            // `$FF`. COMMAND only in a PLAN round, the other tactics always.
+            if obeyed {
+                let t = self.party[i].tactic;
+                if (t as usize) <= 3 && (t != rules::TACTIC_COMMAND as u8 || plan_round) {
+                    self.party[i].tendencies =
+                        rules::tactic_training(t, self.party[i].tendencies, self.party[i].level);
                 }
             }
             if ai_pick && own_actions[i].is_none() {
@@ -3003,6 +3050,7 @@ impl Game {
             let free = self.rom_free(Who::Enemy(slot));
             enemy_skills[slot] = self.choose_enemy_skill();
             if free && !living_party.is_empty() {
+                // `$58:$54CE`: a slot with no AI command defaults to Attack (0x3a).
                 let id = enemy_skills[slot].unwrap_or(0x3a);
                 enemy_targets[slot] = self.enemy_action_target(id, &living_party);
             } else if let Some(&first) = living_party.first() {
@@ -3056,6 +3104,7 @@ impl Game {
         }
         self.first_round = 2;
         // `$DB71` past the key table is never written while it holds 0.
+        // `$58:$5707` sorts the round by key; `round_order` is that sort.
         let order = rules::round_order(&keys, 0);
         self.last_round_order.clear();
         self.resolving_round = true;
@@ -3213,6 +3262,7 @@ impl Game {
                     if let Some(own) = own {
                         let name = String::from(self.party[actor].display_name());
                         if !silent {
+                            // `$57:$6D09`/`$57:$6D0D`/`$57:$7E82`: the disobey check and its `$B4` ignoring-orders line.
                             ignored = rom_text(0xb4, &name, "", "");
                         }
                         action = match own {

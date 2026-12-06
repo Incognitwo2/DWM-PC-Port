@@ -1,4 +1,7 @@
 pub mod ai_scripts;
+pub mod home_cpu;
+pub mod home_routines;
+pub mod bank4c_map;
 pub mod bank51_map;
 pub mod combat_rules;
 pub mod join_score;
@@ -48,3 +51,4 @@ pub mod recovery;
 pub mod skill_effects;
 
 pub mod cinema;
+pub mod home_bank;

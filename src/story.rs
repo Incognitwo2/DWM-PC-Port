@@ -141,6 +141,7 @@ impl Story {
                 .unwrap_or(false),
         }
     }
+    /// `$04:$71EF` (and relative jump `$04:$7212` for branch targets).
     fn fetch(&mut self) -> Result<u16, String> {
         let data = ROM_SCRIPT_BANKS
             .get(self.bank.wrapping_sub(12))
@@ -843,10 +844,10 @@ impl Game {
             }
         }
     }
-    /// One update of an actor's move (`$41E0`, `$4453`, `$4584`): skipped
-    /// on phase 1 of every four frames (`C8A4`), else one pixel along X,
-    /// then Y. The update that finds nothing left ends the move and stops
-    /// the actor walking (`$43C9`, `$457A`).
+    /// One update of an actor's move (`$04:$41E0`, `$04:$443D`/`$04:$4453`,
+    /// `$04:$454B`, `$04:$4584`/`$04:$45C3`): skipped on phase 1 of every four
+    /// frames (`C8A4`), else one pixel along X, then Y. The update that finds
+    /// nothing left ends the move and stops the actor walking (`$43C9`, `$457A`).
     fn update_story_move(&mut self, id: usize) {
         // A slot running an animation code (`$1C`) does not walk.
         if self.story.frame & 3 == 1 || self.story.get(0xf000 + id as u16) != 0 {
@@ -967,7 +968,6 @@ impl Game {
         for arg in a.iter_mut().take(count) {
             *arg = self.story.fetch()?;
         }
-        let actor = a[0] as usize;
         if std::env::var_os("DWM_TRACE_STORY").is_some() {
             eprintln!(
                 "EVENT {}:{} {:04X} op {:02X} args {:?}",
@@ -984,12 +984,31 @@ impl Game {
             self.story.set(0xc8f0, a[1] as u8);
             self.story.set(0xc8f1, (a[1] >> 8) as u8);
         }
+        self.run_story_command(address, op, a)?;
+        self.player_facing = match self.story.hero.facing {
+            1 => (-1, 0),
+            2 => (0, -1),
+            3 => (1, 0),
+            _ => (0, 1),
+        };
+        Ok(())
+    }
+    /// Executes one decoded bank `$04` event command (`$04:$5605` / `$04:$5620`).
+    pub fn run_story_command(
+        &mut self,
+        address: u16,
+        op: usize,
+        a: [u16; 4],
+    ) -> Result<(), String> {
+        let actor = a[0] as usize;
         match op {
+            // `$04:$5711` / `$04:$5740`: jump if flag clear/set.
             0 | 1 => {
                 if self.story.flag(a[0]) == (op == 1) {
                     self.story.pc = a[1];
                 }
             }
+            // `$04:$576F` / `$04:$5788`: clear/set flag.
             2 | 3 => self.story.set_flag(a[0], op == 3),
             4 => match a[0] {
                 0 => {
@@ -1057,7 +1076,7 @@ impl Game {
                     self.story.set(0xc83c, 0);
                 }
             },
-            // $04:$57EB/$6D56: one enemy (`DA02` = 0, `DA03`); `DA09` is 1,
+            // `$04:$57EB` / `$04:$6D56`: one enemy (`DA02` = 0, `DA03`); `DA09` is 1,
             // or 3 for the boss fights of op `$5A`.
             5 | 0x5a => {
                 let gate_boss = self.story.map == self.gate_config().boss_map_type
@@ -1093,7 +1112,9 @@ impl Game {
             }
             // `$5824`: open an empty window (`C917` = `$FFFF`).
             7 => self.open_text_window(),
+            // `$04:$5842` / `$04:$5BD4`: no-op / refresh party sprites & BG.
             8 | 0x16 => {}
+            // `$04:$5F13` -> script bank entry 1: BG tile patch.
             0x24 => {
                 let bytes = ROM_SCRIPT_BANKS[self.story.bank - 12];
                 let mut p = usize::from(a[0].checked_sub(0x4000).ok_or("Invalid tile patch")?);
@@ -1117,7 +1138,7 @@ impl Game {
                     }
                 }
             }
-            // `$04:$5BDB`: only in Terry's house (map `$2F`) on screen
+            // `$04:$5BDB` (and `$04:$5C05` row swap): only in Terry's house (map `$2F`) on screen
             // (`C925`) 4 or 5 does it swap the wardrobe's tiles `$36/$37`
             // with `$38/$39` and `$60/$61` with `$62/$63`; elsewhere it does
             // nothing. `FFF0` selects the swapped room pictures.
@@ -1126,6 +1147,7 @@ impl Game {
                     self.story.set(0xfff0, self.story.get(0xfff0) ^ 1);
                 }
             }
+            // `$04:$5843`: wait `arg` eighth-frame ticks.
             9 => {
                 self.story.wait = u32::from(a[0] & 255);
                 self.story.set(0xfff2, 0);
@@ -1162,6 +1184,7 @@ impl Game {
                 self.player_x = self.story.hero.x.div_euclid(16);
                 self.player_y = self.story.hero.y.div_euclid(16);
             }
+            // `$04:$58D0`: face actor.
             0x0c => {
                 if let Some(n) = self.story.actor_mut(actor) {
                     n.facing = (a[1] & 3) as usize;
@@ -1170,6 +1193,7 @@ impl Game {
             0x0d => {
                 self.script_write(actor, a[1], a[2]);
             }
+            // `$04:$59D2`: jump if on screen `arg0`.
             0x0e => {
                 if self.story.screen == actor {
                     self.story.pc = a[1];
@@ -1188,6 +1212,7 @@ impl Game {
                     self.queue_rom_warp(map, x, y, gate as u8);
                 }
             }
+            // `$04:$5A6F` / `$04:$5AC5`: walk actor to X / Y.
             0x10 | 0x11 => {
                 if let Some(n) = self.story.actor(actor) {
                     let (x, y) = if op == 0x10 {
@@ -1209,20 +1234,28 @@ impl Game {
                     self.set_actor_walking(actor);
                 }
             }
+            // `$04:$5B1B`: store byte.
             0x12 => {
                 self.story.set(a[0], a[1] as u8);
             }
+            // `$04:$5B49`: store word.
             0x13 => {
                 self.story.set(a[0], a[1] as u8);
                 self.story.set(a[0].wrapping_add(1), (a[1] >> 8) as u8);
             }
+            // `$04:$5B79`: jump.
             0x14 => self.story.pc = a[0],
+            // `$04:$5B8F`: jump if byte equals.
             0x15 => {
                 if self.event_ram(a[0]) == a[1] as u8 {
                     self.story.pc = a[2];
                 }
             }
-            0x18 => {}
+            // `$04:$5C14`: join enemy `arg0` to the roster/party.
+            0x18 => {
+                self.join_story_monster(actor);
+            }
+            // `$04:$5C6D`: wait for queued moves.
             0x19 => {
                 self.story.set(0xf500, 0);
                 self.story.moving = self.story.get(0xd8d7) & 0x10 != 0
@@ -1230,6 +1263,7 @@ impl Game {
                     || (0..=self.story.actors.len())
                         .any(|id| self.story.get(0xf000 + id as u16) != 0);
             }
+            // `$04:$5D1A`: actor animation code.
             0x1c => {
                 let id = usize::from(a[0] & 255);
                 let code = (a[0] >> 8) as u8;
@@ -1293,7 +1327,9 @@ impl Game {
                     self.begin_encounter_wipe(field);
                 }
             }
+            // `$04:$5E6D`: play sound.
             0x21 => self.play_sound(a[0] as u8),
+            // `$04:$5E87`: double-speed queued moves.
             0x22 => self.story.set(0xd8d7, self.story.get(0xd8d7) | 0x40),
             // $04:$5E8F: party slot knows a fire skill.
             0x23 => {
@@ -1307,7 +1343,7 @@ impl Game {
                 self.start_rom_fade(3);
             }
             0x27 | 0x35 => {
-                // $04:$5F5C/$63BB -> $01:$4BC1 restores all 20 roster
+                // `$04:$5F5C` / `$04:$63BB` -> `$01:$4BC1` restores all 20 roster
                 // slots, including monsters currently at the farm.
                 for m in self.party.iter_mut().chain(self.reserve.iter_mut()) {
                     m.hp = m.stats.hp;
@@ -1316,6 +1352,7 @@ impl Game {
                     m.reset_battle();
                 }
             }
+            // `$04:$5F67`: jump if roster full.
             0x28 => {
                 if self.party.len() + self.reserve.len() >= 20 {
                     self.story.pc = a[0];
@@ -1324,18 +1361,34 @@ impl Game {
             0x29 => {
                 self.give_story_monster(actor);
             }
+            // `$04:$5FDB`: give item.
             0x2a => {
                 if self.bag.len() < 20 && (1..ITEMS.len()).contains(&actor) {
                     self.bag.push(actor);
                 }
             }
-            0x2b => {}
+            // `$04:$6002`: jump if a level-10+ roster monster has the fixed name `$04:$605C`.
+            0x2b => {
+                let roster: Vec<_> = self
+                    .party
+                    .iter()
+                    .chain(&self.reserve)
+                    .take(20)
+                    .map(|m| (m.egg, m.level, encode_rom_name(&m.nickname)))
+                    .collect();
+                if fixed_name_matches(&roster) {
+                    self.story.pc = a[0];
+                }
+            }
+            // `$04:$6064`: jump if bag full.
             0x2c => {
                 if self.bag.len() >= 20 {
                     self.story.pc = a[0];
                 }
             }
+            // `$04:$623A`: increment byte.
             0x2f => self.story.set(a[0], self.story.get(a[0]).wrapping_add(1)),
+            // `$04:$6332`: add gold.
             0x33 => self.set_gold(self.gold().saturating_add(u32::from(a[0]))),
             // $04:$61E0: the minigame's fixed result (0 tie, 1 loss, 2 win)
             // for game `arg`, round `$D9DF`, from the table at `$620D`.
@@ -1372,7 +1425,26 @@ impl Game {
                     self.story_say(usize::from(text));
                 }
             }
-            0x30 | 0x32 => {}
+            // `$04:$6253`: jump if party slot `arg0` Attack (`$CB19`) >= 100.
+            0x30 => {
+                let slot = usize::from(a[0] & 0xff);
+                if self.party.get(slot).is_some_and(|m| m.stats.attack >= 100) {
+                    self.story.set(0xd8e1, slot as u8);
+                    self.story.set(0xc180, 0x02);
+                    self.story.set(0xc181, slot as u8);
+                    self.story.pc = a[1];
+                }
+            }
+            // `$04:$62DD`: jump if party slot `arg0` is species `$AF` (JewelBag).
+            0x32 => {
+                let slot = usize::from(a[0] & 0xff);
+                if self.party.get(slot).is_some_and(|m| m.species == 0xaf) {
+                    self.story.set(0xd8e1, slot as u8);
+                    self.story.set(0xc180, 0x02);
+                    self.story.set(0xc181, slot as u8);
+                    self.story.pc = a[1];
+                }
+            }
             // $04:$6415: chest D9CF[arg] into the first free bag slot; its
             // name ($08xx) goes to the C180 buffer that text code $F9 prints.
             0x37 => {
@@ -1416,7 +1488,7 @@ impl Game {
                 self.story.set(0xc180, 0x05);
                 self.story.set(0xc181, kind);
             }
-            // $04:$6618/$6620: the next text window opens at the bottom
+            // `$04:$6618` / `$04:$6620`: the next text window opens at the bottom
             // (`D8D8` bit 0) or the top (bit 1) whatever Terry's position.
             0x3c => self.story.set(0xd8d8, self.story.get(0xd8d8) | 1),
             0x3d => self.story.set(0xd8d8, self.story.get(0xd8d8) | 2),
@@ -1455,6 +1527,7 @@ impl Game {
                 }
                 self.set_egg_subjects();
             }
+            // `$04:$6628`: fade and request cinema mode.
             0x3e => {
                 self.story.set(
                     0xf310,
@@ -1468,6 +1541,7 @@ impl Game {
                 );
                 self.start_rom_fade(4);
             }
+            // `$04:$669D`: play music (saving the old one).
             0x41 => {
                 // `$66B0`: `$1AE1` only requests the music; VBlank starts it.
                 self.story.set(0xc8b6, self.story.get(0xc8b5));
@@ -1544,6 +1618,7 @@ impl Game {
                 let base = u16::from_le_bytes([self.story.get(0xc8f0), self.story.get(0xc8f1)]);
                 self.story_say(usize::from(base) + 9);
             }
+            // `$04:$6822`, `$04:$684D`, `$04:$6866`, `$04:$687F`: face actor.
             0x47..=0x4a => {
                 if let Some(n) = self.story.actor_mut(actor) {
                     n.facing = match op {
@@ -1554,6 +1629,7 @@ impl Game {
                     };
                 }
             }
+            // `$04:$6898`: restore saved music.
             0x4b => self.play_music(self.story.get(0xc8b6)),
             0x4c => {
                 // $04:$68A1 keeps the script on this word (and yields) until
@@ -1565,6 +1641,7 @@ impl Game {
                     self.story.pc = address;
                 }
             }
+            // `$04:$68BA`: wait `arg` frames.
             0x4d => {
                 self.story.wait = u32::from(a[0] & 255);
                 self.story.set(0xfff2, 1);
@@ -1619,7 +1696,7 @@ impl Game {
                 self.start_scripted_formation();
                 self.boss_encounter = true;
             }
-            // $04:$6D93: another coliseum run. Count it in `D9CF` (unless
+            // `$04:$6D93` (`$04:$6F05` max level): another coliseum run. Count it in `D9CF` (unless
             // bit 7), draw three teams for the party's highest level
             // (`$6EB3`), then the next reward from `$6F44`, or `$6F54` from
             // the ninth run on, indexed by one cartridge roll.
@@ -1696,12 +1773,6 @@ impl Game {
                 ));
             }
         }
-        self.player_facing = match self.story.hero.facing {
-            1 => (-1, 0),
-            2 => (0, -1),
-            3 => (1, 0),
-            _ => (0, 1),
-        };
         Ok(())
     }
     /// `$02:$5DC4`: before the throne room epilogue the party list is
@@ -1741,7 +1812,7 @@ impl Game {
         let party = std::mem::take(&mut self.party);
         self.reserve.splice(0..0, party);
     }
-    /// `$04:$67B1` (event `$45`): the `CAB9` count becomes the party again.
+    /// `$04:$67B1` (event `$45`, `$04:$67F1` sets state 2): the `CAB9` count becomes the party again.
     fn restore_stashed_party(&mut self) {
         let count = usize::from(self.story.get(0xcab9))
             .min(3)
@@ -2630,13 +2701,9 @@ impl Game {
         self.open_encounter(false);
         self.story.services = true;
     }
-    /// $04:$5F9A gives an enemy-table monster to the first free farm slot.
-    /// `$14:$4469` gives some ids a fixed nickname and `$4586` makes id
-    /// `$15E` an egg ([`Game::apply_created_identity`]).
-    /// It does not put the gift into the active travelling party.
-    pub fn give_story_monster(&mut self, eid: usize) -> bool {
-        if eid >= ENEMIES.len() || self.party.len() + self.reserve.len() >= 20 {
-            return false;
+    fn build_story_monster(&mut self, eid: usize) -> Option<PartyMonster> {
+        if eid >= ENEMIES.len() {
+            return None;
         }
         // Event `$29` → `$14:$40B4`, which shares the `$4158` creation roll
         // (stats, tendencies, cap, WLD, gender) with joining monsters.
@@ -2650,8 +2717,42 @@ impl Game {
             }
         };
         Game::apply_created_identity(eid, &mut m);
+        Some(m)
+    }
+    /// $04:$5F9A gives an enemy-table monster to the first free farm slot.
+    /// `$14:$4469` gives some ids a fixed nickname and `$4586` makes id
+    /// `$15E` an egg ([`Game::apply_created_identity`]).
+    /// It does not put the gift into the active travelling party.
+    pub fn give_story_monster(&mut self, eid: usize) -> bool {
+        if self.party.len() + self.reserve.len() >= 20 {
+            return false;
+        }
+        let Some(m) = self.build_story_monster(eid) else {
+            return false;
+        };
         self.caught_species[m.species] = true;
         self.reserve.push(m);
+        true
+    }
+    /// `$04:$5C14`: join enemy `eid` to the roster and party (if `< 3` active);
+    /// a full 20-slot roster overwrites slot 19.
+    pub fn join_story_monster(&mut self, eid: usize) -> bool {
+        let Some(m) = self.build_story_monster(eid) else {
+            return false;
+        };
+        self.caught_species[m.species] = true;
+        if self.party.len() + self.reserve.len() >= 20 {
+            if self.party.len() < 3 {
+                self.reserve.pop();
+                self.party.push(m);
+            } else if let Some(last) = self.reserve.last_mut() {
+                *last = m;
+            }
+        } else if self.party.len() < 3 {
+            self.party.push(m);
+        } else {
+            self.reserve.push(m);
+        }
         true
     }
 }
@@ -2789,6 +2890,59 @@ pub fn personality(tendencies: &[u8; 4]) -> u8 {
         _ => 2,
     };
     class(tendencies[0]) * 9 + class(tendencies[2]) * 3 + class(tendencies[1])
+}
+
+/// Encodes a nickname into the 8-byte ROM name format (`$F0`-terminated).
+pub fn encode_rom_name(name: &str) -> [u8; 8] {
+    let mut out = [0xf0u8; 8];
+    for (i, ch) in name.chars().take(8).enumerate() {
+        out[i] = match ch {
+            '0'..='9' => ch as u8 - b'0',
+            'A'..='Z' => 0x24 + (ch as u8 - b'A'),
+            'a'..='z' => 0x3e + (ch as u8 - b'a'),
+            '\'' => 0x5c,
+            ',' => 0x5e,
+            '.' => 0x5f,
+            ';' => 0x60,
+            '…' => 0x61,
+            ' ' => 0x62,
+            '!' => 0x63,
+            '?' => 0x64,
+            _ => 0xff,
+        };
+    }
+    out
+}
+
+/// `$04:$6002`: returns whether any non-egg level-10+ roster monster matches
+/// the 8-byte fixed name at `$04:$605C` (mirroring the `ld b, $08` outer-counter
+/// clobber at `$04:$603A`).
+pub fn fixed_name_matches(roster: &[(bool, i32, [u8; 8])]) -> bool {
+    let target: [u8; 8] = std::array::from_fn(|i| event_byte(0x605c + i as u16));
+    let mut b = 20u8;
+    let mut slot = 0usize;
+    while b > 0 {
+        if let Some(&(egg, level, raw)) = roster.get(slot)
+            && !egg
+            && level >= 10
+        {
+            b = 8;
+            let mut matched = true;
+            for &t in &target {
+                if t != raw[8 - usize::from(b)] {
+                    matched = false;
+                    break;
+                }
+                b -= 1;
+            }
+            if matched {
+                return true;
+            }
+        }
+        slot += 1;
+        b = b.saturating_sub(1);
+    }
+    false
 }
 
 /// A byte of bank `$04`, which holds the event handlers and their tables.

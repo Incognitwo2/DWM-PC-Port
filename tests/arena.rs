@@ -1,6 +1,20 @@
 mod common;
 use common::*;
 use dwm_port::{data::*, game::*};
+/// The INFO/SEND and INFO/RELEASE boxes open on INFO (`$C8E0` is cleared by
+/// `$51:$651E`, and `$51:$65B9` sends only when the cursor reached `$81`),
+/// so a driver that presses A alone cycles SwapMenu → Info → Swap forever.
+/// Move the cursor down to SEND/RELEASE first.
+fn press_message_key(g: &mut Game) {
+    let box_on_info = g.pending_join.as_ref().is_some_and(|j| {
+        matches!(j.stage, JoinStage::SwapMenu | JoinStage::ReleaseMenu) && j.menu == 0
+    });
+    if box_on_info {
+        g.handle_key(dwm_port::input::DOWN);
+    } else {
+        g.handle_key(13);
+    }
+}
 fn until(g: &mut Game, target: Scene) {
     for _ in 0..40000 {
         assert!(g.story.error.is_none(), "{:?}", g.story.error);
@@ -8,7 +22,7 @@ fn until(g: &mut Game, target: Scene) {
             return;
         }
         if g.scene == Scene::Message {
-            g.handle_key(13);
+            press_message_key(g);
         }
         if !g.story.pages.is_empty() {
             g.handle_key(13);
@@ -347,6 +361,9 @@ fn starry_night_finals_reach_the_celebration_and_resume_the_kings_dialogue() {
 
 fn idle(g: &mut Game) -> std::collections::HashSet<u8> {
     let mut movies = std::collections::HashSet::new();
+    let started = std::time::Instant::now();
+    let mut scene_counts = [0u32; 16];
+    let mut trail: Vec<(u8, u16, u8, i32, u8)> = Vec::new();
     for _ in 0..60000 {
         assert!(g.story.error.is_none(), "{:?}", g.story.error);
         if g.scene == Scene::StoryCinema {
@@ -354,12 +371,26 @@ fn idle(g: &mut Game) -> std::collections::HashSet<u8> {
         }
         answer_save_prompt(g);
         if g.scene == Scene::Message {
-            g.handle_key(13);
+            press_message_key(g);
         }
         if !g.story.pages.is_empty() {
             g.handle_key(13);
         }
         g.tick_story();
+        scene_counts[g.scene as usize] += 1;
+        let cur = (
+            g.scene as u8,
+            g.story.pc,
+            g.pending_join.as_ref().map_or(255, |j| j.stage as u8),
+            g.enemy_hp,
+            g.battle_round,
+        );
+        if trail.last() != Some(&cur) {
+            trail.push(cur);
+            if trail.len() > 250 {
+                trail.remove(0);
+            }
+        }
         if g.scene == Scene::Farm
             && !g.story.active
             && g.story.pages.is_empty()
@@ -370,8 +401,14 @@ fn idle(g: &mut Game) -> std::collections::HashSet<u8> {
         }
     }
     panic!(
-        "stalled ending {:?} {:02x}:{:04x}",
-        g.scene, g.story.bank, g.story.pc
+        "stalled ending {:?} {:02x}:{:04x} active={} elapsed={:?}\nscene_counts={:?}\ntrail(scene,pc,join,ehp,round):\n{:?}",
+        g.scene,
+        g.story.bank,
+        g.story.pc,
+        g.story.active,
+        started.elapsed(),
+        scene_counts,
+        trail,
     );
 }
 #[test]

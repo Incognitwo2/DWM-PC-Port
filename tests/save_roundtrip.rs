@@ -280,6 +280,9 @@ fn every_trailer_and_story_state_round_trips() {
         monster: joiner,
         stage: JoinStage::ALL[1],
         cursor: 2,
+        menu: 0,
+        eggs: false,
+        swap_info: false,
     });
     let text = g.encode_save();
     for tag in ["TENDENCIES", "AILMENTS", "JOIN", "WILD", "BREED", "TACTICS"] {

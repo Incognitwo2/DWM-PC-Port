@@ -14,6 +14,8 @@ from extract_monsters import CHARMAP, RECORD_COUNT as SPECIES_COUNT, ROM_MD5, re
 SPECIAL_COUNT = 825
 SPECIAL_OFFSET = 0x16 * 0x4000 + 0x4B30 - 0x4000
 FAMILY_OFFSET = 0x16 * 0x4000 + 0x4974 - 0x4000
+# $0A:$54C7: species the shrine preview names before they are owned.
+PREVIEW_NAMED_OFFSET = 0x0A * 0x4000 + 0x54C7 - 0x4000
 # $16:$44A3/$4838 map a skill to the first skill of its line before adding it to
 # an offspring's 25 candidates; $14:$47C7 reads the identical table at $491D.
 SKILL_LINE_OFFSET = 0x16 * 0x4000 + 0x4874 - 0x4000
@@ -214,16 +216,22 @@ def main() -> int:
     if any(g not in (0, 1, 0xFF) for g in created_gender):
         raise ValueError("unexpected created-gender byte at $14:$4A1D")
 
+    named = list(rom[PREVIEW_NAMED_OFFSET:PREVIEW_NAMED_OFFSET + 215])
+    if len(named) != 215 or any(v not in (0, 1) for v in named) or sum(named) != 188:
+        raise ValueError("unexpected shrine preview table at $0A:$54C7")
+
     document = {
         "source_rom_md5": md5,
         "tables": {
             "special": {"bank": 0x16, "address": "0x4B30", "entry_size": 5, "count": len(special)},
             "family": {"bank": 0x16, "address": "0x4974", "entry_size": 2, "slots_including_terminator": len(family)},
             "skill_line_base": {"bank": 0x16, "address": "0x4874", "entry_size": 1, "count": 256},
+            "breed_preview_named": {"bank": 0x0A, "address": "0x54C7", "entry_size": 1, "count": 215},
             "gender_thresholds": {"bank": 0x16, "address": "0x44CC", "entry_size": 1, "count": 4},
             "created_gender": {"bank": 0x14, "address": "0x4A1D", "entry_size": 1, "count": ENEMY_COUNT},
         },
         "skill_line_base": skill_lines,
+        "breed_preview_named": named,
         "gender_thresholds": list(GENDER_THRESHOLDS),
         "created_gender": created_gender,
         "created_names": fixed_names,

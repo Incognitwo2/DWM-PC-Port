@@ -77,6 +77,16 @@ pub fn family_matcher(id: usize) -> usize {
         .unwrap_or(9)
 }
 
+/// `$16:$485C`: the Library page's two parents, the species' own row of the
+/// family table (`$16:$4974`, two bytes a species). An id below `$F0` other
+/// than `$FA` is a species (`$12:$65CB` loads its portrait), `$F0 + n` a
+/// family, `$FA` any, and -1 (`$FF`) no parent.
+pub fn library_parents(id: usize) -> [i32; 2] {
+    FAMILY_RECIPES
+        .get(id)
+        .map_or([-1; 2], |r| [r.parent1, r.parent2])
+}
+
 /// `$16:$456E`: the ordered special recipes (`$46F2`, first match by
 /// species or family with enough plus, adding the recipe's plus modifier),
 /// then the family table (`$45D5`: father against the mother's exact
@@ -84,6 +94,7 @@ pub fn family_matcher(id: usize) -> usize {
 /// match), then the father's species.
 pub fn resolve(p1: usize, p2: usize, plus: i32) -> (usize, i32) {
     let (f1, f2) = (family_matcher(p1), family_matcher(p2));
+    // `$16:$471C` tests one `$16:$4B30` record; `$16:$46F2` walks them.
     for r in SPECIAL_RECIPES {
         if (r.parent1 == p1 || r.parent1 == f1)
             && (r.parent2 == p2 || r.parent2 == f2)
@@ -153,7 +164,11 @@ pub fn inherit_resistances(
     let plus = plus.clamp(0, 255) as u16;
     let mut chance = |n: u16| word() % n < plus;
     for (i, rank) in out.iter_mut().enumerate() {
+        // `$16:$4373` (per resistance): rank 3 stops (`$16:$43B8`, `$16:$4429`);
+        // rank 2 dispatches on (a + b) & 7 through `$16:$441B`, lower ranks
+        // through `$16:$43AA`.
         let sum = a[i].wrapping_add(b[i]) & 7;
+        // `$16:$446C` raises to at most 3, `$16:$4481` to at most 2.
         let raise = |rank: &mut u8, cap: u8| {
             if *rank != cap {
                 *rank += 1;
@@ -162,11 +177,13 @@ pub fn inherit_resistances(
         match *rank {
             3 => {}
             2 => match sum {
+                // `$16:$442A`: sum 5, 1/200; `$16:$4437`: sum 6, 1/40.
                 5 if chance(200) => raise(rank, 3),
                 6 if chance(40) => raise(rank, 3),
                 _ => {}
             },
             _ => match sum {
+                // `$16:$43B9` (sum 3), `$16:$43C6` (4), `$16:$43D3` (5), `$16:$43EC` (6).
                 3 if chance(100) => raise(rank, 2),
                 4 if chance(30) => raise(rank, 2),
                 5 => {
@@ -205,7 +222,8 @@ pub fn add_candidate(list: &mut [u8; CANDIDATES], id: usize) {
 }
 
 /// `$16:$4171–$41AD`: the offspring's species skills, then each parent
-/// species' skills, then the father's and mother's learned skills.
+/// species' skills, then the father's and mother's learned skills, each run
+/// of ids added by `$16:$4496` through `$16:$44A3`.
 pub fn offspring_candidates(
     child: usize,
     father: &PartyMonster,
@@ -223,6 +241,20 @@ pub fn offspring_candidates(
     list
 }
 
+/// `$14:$47C7`: drops the first candidate matching a learned skill's line
+/// base (`$491D`) when the skill has a line (not `$FF`).
+pub fn remove_learned_line(list: &mut [u8; CANDIDATES], id: usize) {
+    let Some(&base) = SKILL_LINE_BASE.get(id) else {
+        return;
+    };
+    if base == NONE {
+        return;
+    }
+    if let Some(slot) = list.iter_mut().find(|s| **s == base) {
+        *slot = NONE;
+    }
+}
+
 /// `$14:$42AD`/`$47AD`: a created monster's candidates are its species
 /// skills, less the first one matching each learned skill's line.
 pub fn default_candidates(m: &PartyMonster) -> [u8; CANDIDATES] {
@@ -231,15 +263,7 @@ pub fn default_candidates(m: &PartyMonster) -> [u8; CANDIDATES] {
         *slot = id.min(255) as u8;
     }
     for id in m.learned_skills {
-        let Some(&base) = SKILL_LINE_BASE.get(id) else {
-            continue;
-        };
-        if base == NONE {
-            continue;
-        }
-        if let Some(slot) = list.iter_mut().find(|s| **s == base) {
-            *slot = NONE;
-        }
+        remove_learned_line(&mut list, id);
     }
     list
 }
@@ -467,6 +491,14 @@ impl Game {
         self.story.set(0xd951, scene);
         self.queue_rom_warp(8, 0x48 / 16, 0x48 / 16, 0);
     }
+    /// `$16:$474A` → `$16:$47F8` → `$16:$4805`: rebuilding the 25 `C0D8`
+    /// candidates rolls `$12D0` % 100 for each entry, then ignores the roll
+    /// (`jr $482B`), so a hatch only steps the generator 25 times.
+    fn step_hatch_rng(&mut self) {
+        for _ in 0..25 {
+            self.rng.word();
+        }
+    }
     /// `D7CA` + 2k: the altar's monster sprites, species + `$10`.
     fn set_altar_monster(&mut self, k: u16, species: usize) {
         self.story
@@ -478,10 +510,13 @@ impl Game {
     /// born." (`$706`), its sprite to the altar, and the naming that map 9's
     /// script opens afterwards (menu 15) aimed at it.
     pub fn begin_birth(&mut self, egg: usize) {
-        let Some(m) = self.reserve.get_mut(egg) else {
+        if egg >= self.reserve.len() {
             return;
-        };
+        }
+        let m = &mut self.reserve[egg];
         hatch(m);
+        self.step_hatch_rng();
+        let m = &self.reserve[egg];
         let kind = m.species;
         let label = newborn_label(m);
         self.set_subject_bytes(0xc190, &label);
@@ -766,11 +801,20 @@ impl Game {
         let (id, plus) = self.resolve_breeding(father, mother);
         self.breed_result = Some(id);
         self.breed_plus = plus;
-        // "I bet X will be born! ... You've had that monster before?!" or
-        // "Hmm. Seems like a new monster?!", then "Can I record this joyful
-        // event?" (`$6FB`).
+        // `$0A:$5471`-`$54C6`: the predicted name (species, then `+` and the
+        // plus when not 0, `$0A:$606D`) in "I bet X will be born!" when the
+        // species is owned (`$6F9`), in "I suspect X will be born." when it
+        // is not but `$0A:$54C7` names it (`$70C`), else "Hmm. Seems like a
+        // new monster?!" (`$6FA`); then "Can I record this joyful event?".
+        let name = if plus != 0 {
+            format!("{}+{plus}", species(id).name)
+        } else {
+            species(id).name.to_string()
+        };
         let mut pages = if self.caught_species.get(id).copied().unwrap_or(false) {
-            rom_line(0x6f9, &[species(id).name])
+            rom_line(0x6f9, &[&name])
+        } else if BREED_PREVIEW_NAMED.get(id).copied().unwrap_or(0) != 0 {
+            rom_line(0x70c, &[&name])
         } else {
             rom_line(0x6fa, &[])
         };
@@ -780,7 +824,8 @@ impl Game {
         self.breed_page = 0;
         self.breed_pages = pages;
     }
-    /// `$16:$4653` then `$456E` for the chosen parents.
+    /// `$16:$4653` then the preview resolver `$16:$45A3` (the egg itself
+    /// uses `$16:$456E`, which also clears `D9E6` via `$16:$44D0`).
     pub fn resolve_breeding(&self, p1: usize, p2: usize) -> (usize, i32) {
         let get = |i: Option<usize>| i.and_then(|i| self.roster_get(i));
         let (Some(a), Some(b)) = (get(self.breed_parent_a), get(self.breed_parent_b)) else {
@@ -788,7 +833,8 @@ impl Game {
         };
         resolve(p1, p2, offspring_plus(a.plus, b.plus, a.level, b.level))
     }
-    /// `$16:$4015`: builds the egg in a free farm slot and removes both
+    /// `$16:$4015`: builds the egg in a free farm slot (`$16:$41B1` picks the
+    /// farm bank, `$16:$4227` copies the pedigree records) and removes both
     /// parents ("OK! Wait overnight." `$6FC`, "X & Y disappeared." `$6FD`),
     /// then offers to hatch it (`$6FF`).
     fn lay_egg(&mut self) {
@@ -801,7 +847,7 @@ impl Game {
         else {
             return self.breed_menu_again();
         };
-        let child = self.build_offspring(&pa, &pb, result, self.breed_plus, 0);
+        let child = self.build_offspring(&pa, &pb, result, self.breed_plus, [false; 2]);
         let mut roster = std::mem::take(&mut self.party);
         let party_len = roster.len();
         roster.append(&mut self.reserve);
@@ -850,10 +896,25 @@ impl Game {
         b: &PartyMonster,
         result: usize,
         plus: i32,
-        foreign: u8,
+        foreign_masters: [bool; 2],
     ) -> PartyMonster {
         // `$4238` stores the male parent first.
         let (father, mother) = if a.female { (b, a) } else { (a, b) };
+        // `$16:$4313`: each parent's master (`$16:$434F` compares it with
+        // `CA42`) and the masters kept for its own parents, six names at most.
+        let foreign = foreign_masters
+            .iter()
+            .chain(&a.foreign_parents)
+            .chain(&b.foreign_parents)
+            .filter(|f| **f)
+            .count() as u8;
+        let mut foreign_parents = foreign_masters;
+        if a.female {
+            foreign_parents.swap(0, 1);
+        }
+        // `$16:$456E` → `$16:$44D0`: the rare-breed count is cleared (the
+        // link flag `C86C` is never set natively).
+        self.story.set(0xd9e6, 0);
         let plus = plus.clamp(0, 99);
         let values: Vec<i32> = (0..6)
             .map(|i| inherited_stat(a.stats.values()[i], b.stats.values()[i], foreign))
@@ -892,6 +953,7 @@ impl Game {
             resistances: Some(resistances),
             egg: true,
             parents: [father.species.min(254) as u8, mother.species.min(254) as u8],
+            foreign_parents,
             ..PartyMonster::default()
         }
     }
@@ -994,7 +1056,7 @@ impl Game {
         partner.female = !own.female;
         let plus = offspring_plus(own.plus, partner.plus, own.level, partner.level);
         let (result, plus) = resolve(own.species, partner.species, plus);
-        let egg = self.build_offspring(&own, &partner, result, plus, 1);
+        let egg = self.build_offspring(&own, &partner, result, plus, [false, true]);
         // `$0A:$4A2F`/`$4A7D`: both parents on the altar.
         self.set_altar_monster(0, own.species);
         self.set_altar_monster(1, partner.species);
@@ -1026,6 +1088,7 @@ impl Game {
             return self.breed_say(phase::BORN, 0x705, &[]);
         }
         hatch(&mut self.reserve[egg]);
+        self.step_hatch_rng();
         let label: String = newborn_label(&self.reserve[egg])
             .into_iter()
             .map(|b| match b {
@@ -1051,6 +1114,7 @@ impl Game {
         self.lay_egg();
         let egg = self.breed_egg?;
         hatch(&mut self.reserve[egg]);
+        self.step_hatch_rng();
         self.breed_menu_again();
         Some(egg)
     }
@@ -1058,8 +1122,8 @@ impl Game {
 
 /// The newborn as "X was born." names it in `C190` (`$04:$64D7`-`$6506`,
 /// `$0A:$5CA2`-`$5CD4`): the species, then `+` and the plus when it is not
-/// 0 (`$6583`, digits from `$09A4` without leading zeros), then the gender
-/// glyph `$A7` + bit 0 of `+$CC` (`$6598`: `$A7` ♂, `$A8` ♀).
+/// 0 (`$04:$6583`, digits from `$09A4` without leading zeros), then the gender
+/// glyph `$A7` + bit 0 of `+$CC` (`$04:$6598`: `$A7` ♂, `$A8` ♀).
 pub fn newborn_label(m: &PartyMonster) -> Vec<u8> {
     let mut label = species(m.species).name.as_bytes().to_vec();
     if m.plus != 0 {
@@ -1070,8 +1134,10 @@ pub fn newborn_label(m: &PartyMonster) -> Vec<u8> {
     label
 }
 
-/// `$16:$474A`: clears the egg flag and WLD; the candidate rebuild there
-/// re-adds the same lines, so only the native learner runs afterwards.
+/// `$16:$474A`: clears the egg flag and WLD (`$16:$47E0` and `$16:$47E7`
+/// pick the record's bank and copy it); the candidate rebuild there
+/// (`$16:$47F8`, `$16:$4838`) re-adds the same lines, so only the native
+/// learner runs afterwards. Its generator steps are [`Game::step_hatch_rng`].
 pub fn hatch(m: &mut PartyMonster) {
     m.egg = false;
     m.wild = 0;

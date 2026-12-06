@@ -13,6 +13,12 @@ class LeafCpu:
         self.zero = self.carry = False
         self.stack = []
         self.stubs = {}
+        self.rom_protect = False
+
+    def store(self, address, value):
+        if self.rom_protect and address < 0x4000:
+            return
+        self.mem[address] = value & 255
 
     def pair(self, p):
         indices = ((0, 1), (2, 3), (4, 5), (7, 6))
@@ -34,7 +40,7 @@ class LeafCpu:
 
     def write(self, reg, value):
         if reg == 6:
-            self.mem[self.pair(2)] = value & 255
+            self.store(self.pair(2), value)
         else:
             self.reg[reg] = value & 255
 
@@ -65,7 +71,7 @@ class LeafCpu:
 
     def run(self, start, budget=5000):
         pc = start
-        self.stack = [0xFFFF]
+        self.stack = [0xFFFF] + list(getattr(self, 'preload', ()))
         for _ in range(budget):
             if pc == 0xFFFF:
                 return
@@ -118,6 +124,10 @@ class LeafCpu:
             elif op & 0xC7 == 0x06:
                 self.write((op >> 3) & 7, self.mem[pc])
                 pc += 1
+            elif op in (0x31, 0x39, 0x33, 0x3B, 0xF8, 0xF9, 0xE8, 0x08):
+                raise ValueError(f"SP instruction {op:02X} at {pc - 1:04X} is not modelled")
+            elif op == 0xD9:
+                pc = self.stack.pop()
             elif op & 0xCF == 0x01:
                 self.set_pair((op >> 4) & 3, self.word(pc))
                 pc += 2
@@ -141,12 +151,12 @@ class LeafCpu:
                 address = self.word(pc)
                 pc += 2
                 if op == 0xFA: self.reg[7] = self.mem[address]
-                else: self.mem[address] = self.reg[7]
+                else: self.store(address, self.reg[7])
             elif op in (0xE0, 0xF0):
                 address = 0xFF00 + self.mem[pc]
                 pc += 1
                 if op == 0xF0: self.reg[7] = self.mem[address]
-                else: self.mem[address] = self.reg[7]
+                else: self.store(address, self.reg[7])
             elif op == 0x17:
                 value=self.reg[7]
                 self.reg[7]=((value<<1)|int(self.carry))&255
@@ -170,15 +180,15 @@ class LeafCpu:
             elif op in (0xE2, 0xF2):
                 address = 0xFF00 + self.reg[1]
                 if op == 0xF2: self.reg[7] = self.mem[address]
-                else: self.mem[address] = self.reg[7]
+                else: self.store(address, self.reg[7])
             elif op in (0x02, 0x12):
-                self.mem[self.pair(0 if op == 0x02 else 1)] = self.reg[7]
+                self.store(self.pair(0 if op == 0x02 else 1), self.reg[7])
             elif op in (0x0A, 0x1A):
                 self.reg[7] = self.mem[self.pair(0 if op == 0x0A else 1)]
             elif op in (0x22, 0x2A, 0x32, 0x3A):
                 address = self.pair(2)
                 if op in (0x2A, 0x3A): self.reg[7] = self.mem[address]
-                else: self.mem[address] = self.reg[7]
+                else: self.store(address, self.reg[7])
                 self.set_pair(2, address + (1 if op in (0x22, 0x2A) else -1))
             elif op & 0xC7 == 0xC6:
                 self.alu((op >> 3) & 7, self.mem[pc])

@@ -452,7 +452,7 @@ impl Game {
             let m = &join.monster;
             let stage = JoinStage::ALL
                 .iter()
-                .position(|&st| st == join.stage)
+                .position(|&st| st == join.saved_stage())
                 .unwrap_or(0);
             write!(
                 s,
@@ -548,6 +548,21 @@ impl Game {
             s.push_str("TACTICS");
             for m in &roster {
                 write!(s, " {} {}", m.tactic, m.last_plan).unwrap();
+            }
+            s.push('\n');
+        }
+        // Optional pedigree trailer (`$16:$4238`: whether each parent's
+        // master was another player): one mask per record, bit 0 father,
+        // bit 1 mother. Saves without it load no foreign ancestors.
+        if roster.iter().any(|m| m.foreign_parents != [false; 2]) {
+            s.push_str("PEDIGREE");
+            for m in &roster {
+                write!(
+                    s,
+                    " {}",
+                    u8::from(m.foreign_parents[0]) | u8::from(m.foreign_parents[1]) << 1
+                )
+                .unwrap();
             }
             s.push('\n');
         }
@@ -1030,6 +1045,9 @@ impl Game {
                 monster,
                 stage,
                 cursor,
+                menu: 0,
+                eggs: false,
+                swap_info: false,
             });
         }
         self.first_round = 2;
@@ -1094,6 +1112,13 @@ impl Game {
             for monster in &mut roster {
                 monster.tactic = crate::combat_rules::TACTIC_COMMAND as u8;
                 monster.last_plan = 0;
+            }
+        }
+        if r.0.clone().next() == Some("PEDIGREE") {
+            r.get::<String>()?;
+            for monster in &mut roster {
+                let mask = r.bounded(0, 3)?;
+                monster.foreign_parents = [mask & 1 != 0, mask & 2 != 0];
             }
         }
         // Optional roster-record trailer (`$CAC1` record indices), then the

@@ -329,6 +329,9 @@ pub struct PartyMonster {
     pub egg: bool,
     /// Roster `+$15/+$16`: father and mother species, `255` when unknown.
     pub parents: [u8; 2],
+    /// Whether the father's / mother's master differs from the player's
+    /// (`$16:$4238` keeps each parent's master name; `$16:$4313` counts them).
+    pub foreign_parents: [bool; 2],
     /// Record byte 2 bits 4-5 (`$51:$44F7` → `$DD03`, written back by
     /// `$51:$4AC0`): 0 CHARGE, 1 MIXED, 2 CAUTIOUS, 3 COMMAND.
     pub tactic: u8,
@@ -375,6 +378,7 @@ impl Default for PartyMonster {
             resistances: None,
             egg: false,
             parents: [255; 2],
+            foreign_parents: [false; 2],
             // `$14:$401D` clears the record, so a new monster fights
             // under CHARGE; saves from before tactics load COMMAND.
             tactic: 0,
@@ -399,6 +403,7 @@ impl PartyMonster {
             &self.nickname
         }
     }
+    // `$14:$4782` clears the new record, then `$14:$4793`/`$14:$479E`/`$14:$47A8` copy species, level and base stats from the enemy row, as done here.
     pub fn from_enemy(eid: usize) -> Self {
         let row = ENEMIES[eid];
         let mut skills = [255; 8];
@@ -432,8 +437,17 @@ impl PartyMonster {
         }
     }
     pub fn reset_battle(&mut self) {
-        // Poison outlasts the battle; everything else ends with it.
-        self.ailments.0 &= Ailments::POISON | Ailments::POISON_AIR;
+        // `$51:$549B`/`$54B4` zero `$DB02`-`$DB41` (the wards and guard) at
+        // battle setup; the fields below and `Wards::default()` do the same.
+        // `$51:$4AF0` writes only two status marks back to the roster record
+        // (bit 2: `DB02` & 3, any poison; bit 0: `DB02` bit 5, the curse) and
+        // `$51:$4769` restores them next battle as plain poison (`DB02` bit 0)
+        // and the curse; everything else ends with the battle.
+        let poisoned = self.ailments.poisoned();
+        self.ailments.0 &= Ailments::CURSED;
+        if poisoned {
+            self.ailments.set(Ailments::POISON);
+        }
         self.accuracy_marks = 0;
         self.attack_stage = 0;
         self.defense_stage = 0;
@@ -557,20 +571,32 @@ pub fn upper(text: &str) -> String {
     text.to_ascii_uppercase()
 }
 /// Where the post-battle join exchange (`$51:$5C33`, state `$D9F4`) waits.
+/// `$51:$5D13` copies the 8 bytes of the monster's record and `$51:$5D27`
+/// prints the `$10` question, which is [`JoinStage::Ask`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JoinStage {
     /// `$10` "Want to take X into your party?" (states 1-3).
     Ask,
     /// `$11` "Cannot take any more monsters! ... take a new one in?" (4-6).
     RosterFull,
-    /// `$13` "Choose a monster to release." (7-`$0D`).
+    /// `$13` "Choose a monster to release." (7-`$0D`); `$51:$6680` builds the
+    /// screen and enters state `$0B`.
     Release,
     /// `$17` "Please name X." (`$15`, `$23`): up to four letters.
     Name,
     /// `$15` "Want to take X with you on your quest?" (`$0E`-`$11`).
     Quest,
-    /// `$18` "Choose a monster back to farm." (`$12`-`$18`).
+    /// `$18` "Choose a monster back to farm." (`$12`-`$18`); `$51:$6717`
+    /// builds the screen with the same loaders as `$6680` and enters state `$17`.
     Swap,
+    /// `$1A` "Which one?" with the monster/egg menu (`$1F`-`$22`).
+    Kind,
+    /// The INFO / Release box over the release list (`$0C`, `$61F9`).
+    ReleaseMenu,
+    /// The INFO / Send box over the swap list (`$17`, `$658A`).
+    SwapMenu,
+    /// One monster's INFO screen from either list (`$19`/`$1B`).
+    Info,
 }
 impl JoinStage {
     pub const ALL: [Self; 6] = [
@@ -589,6 +615,27 @@ pub struct PendingJoin {
     pub stage: JoinStage,
     /// The highlighted monster in the release and swap lists.
     pub cursor: usize,
+    /// The option under the cursor in the monster/egg and INFO boxes
+    /// (`C8E4`, `C8DD`, `C8E0`).
+    pub menu: usize,
+    /// The monster/egg choice of the release list (`C8E4` bit 0).
+    pub eggs: bool,
+    /// The INFO screen came from the swap list.
+    pub swap_info: bool,
+}
+impl PendingJoin {
+    /// The stage a save keeps: the boxes and the INFO screen are not saved,
+    /// they reopen on their list.
+    pub fn saved_stage(&self) -> JoinStage {
+        match self.stage {
+            JoinStage::Kind => JoinStage::RosterFull,
+            JoinStage::ReleaseMenu => JoinStage::Release,
+            JoinStage::SwapMenu => JoinStage::Swap,
+            JoinStage::Info if self.swap_info => JoinStage::Swap,
+            JoinStage::Info => JoinStage::Release,
+            stage => stage,
+        }
+    }
 }
 /// `$50:$784D` draws a battle menu's cursor `$E8` while `D9FB` bit 4 is
 /// clear and counts `D9FB` up once a frame, so it shows for 16 frames and
@@ -954,6 +1001,7 @@ impl Game {
             .to_string()
     }
     /// Rolls a joining monster's stats (`$14:$41FB`), as `$51` creates it.
+    // `$14:$4849`: enemy id -> species for a created monster; `ENEMIES[eid].species_id` does the same here.
     pub(crate) fn create_recruit(&mut self, eid: usize) -> Option<PartyMonster> {
         let row = ENEMIES[eid];
         if !(1..=99).contains(&row.level) || row.stats.hp == 0 || row.species_id >= SPECIES.len() {
@@ -969,6 +1017,7 @@ impl Game {
         }
         stats[0] = stats[0].max(1);
         monster.stats = Stats::from_values(stats);
+        // `$14:$47FD`: each tendency is rolled via the shared 205..256 scale (`created_stat`); replaces the old wrong $41FB cite.
         // `$14:$41FB–$4234` scales each tendency with the same 205..256 roll.
         for value in &mut monster.tendencies {
             *value = crate::combat_rules::created_stat(u16::from(*value), self.rng.byte()) as u8;
@@ -995,6 +1044,8 @@ impl Game {
         let Some(mut monster) = self.create_recruit(eid) else {
             return false;
         };
+        // The cartridge's roster always holds distinct records (`$CAC1`).
+        self.normalize_roster();
         if let Some(name) = nickname {
             monster.nickname = name.into();
         }
@@ -1009,6 +1060,9 @@ impl Game {
             monster,
             stage: JoinStage::Ask,
             cursor: 0,
+            menu: 0,
+            eggs: false,
+            swap_info: false,
         });
         true
     }
@@ -1019,16 +1073,49 @@ impl Game {
         let Some(join) = &self.pending_join else {
             return vec![];
         };
-        let roster = self.party.iter().chain(&self.reserve);
         match join.stage {
-            JoinStage::Release => roster.map(|m| m.display_name().to_string()).collect(),
-            JoinStage::Swap => self
+            JoinStage::Release | JoinStage::ReleaseMenu => self
+                .join_records(join)
+                .iter()
+                .filter_map(|&slot| self.farm_monster(slot))
+                .map(|m| m.display_name().to_string())
+                .collect(),
+            JoinStage::Swap | JoinStage::SwapMenu => self
                 .party
                 .iter()
                 .chain(std::iter::once(&join.monster))
                 .map(|m| m.display_name().to_string())
                 .collect(),
+            // `$1F`-`$22`: the monster/egg box (labels are the port's).
+            JoinStage::Kind => vec!["MONSTER".into(), "EGG".into()],
             _ => vec![],
+        }
+    }
+    /// The options of the box a stage opens (`$61F9`, `$658A`; the labels are
+    /// the port's).
+    pub fn join_menu(&self) -> Vec<&'static str> {
+        match self.pending_join.as_ref().map(|j| j.stage) {
+            Some(JoinStage::ReleaseMenu) => vec!["INFO", "RELEASE"],
+            Some(JoinStage::SwapMenu) => vec!["INFO", "SEND"],
+            _ => vec![],
+        }
+    }
+    /// `$5F64`: the roster records the release list offers, in record order
+    /// and of the chosen kind (`$5F2E`, `C8E4` bit 0).
+    fn join_records(&self, join: &PendingJoin) -> Vec<u8> {
+        self.kind_records(join.eggs, true)
+    }
+    /// The monster the INFO screen shows (`$6655`/`$66F3`).
+    pub fn join_info_monster(&self) -> Option<&PartyMonster> {
+        let join = self.pending_join.as_ref()?;
+        if join.swap_info {
+            self.party
+                .iter()
+                .chain(std::iter::once(&join.monster))
+                .nth(join.cursor)
+        } else {
+            let slot = *self.join_records(join).get(join.cursor)?;
+            self.farm_monster(slot)
         }
     }
     /// The question the current join stage shows.
@@ -1039,10 +1126,14 @@ impl Game {
         let id = match join.stage {
             JoinStage::Ask => 0x10,
             JoinStage::RosterFull => 0x11,
-            JoinStage::Release => 0x13,
+            JoinStage::Release | JoinStage::ReleaseMenu | JoinStage::Info if join.eggs => 0x22,
+            JoinStage::Release | JoinStage::ReleaseMenu => 0x13,
+            JoinStage::Info if join.swap_info => 0x18,
+            JoinStage::Info => 0x13,
             JoinStage::Name => 0x17,
             JoinStage::Quest => 0x15,
-            JoinStage::Swap => 0x18,
+            JoinStage::Swap | JoinStage::SwapMenu => 0x18,
+            JoinStage::Kind => 0x1a,
         };
         let mut monster = join.monster.clone();
         if join.stage == JoinStage::Name {
@@ -1052,14 +1143,27 @@ impl Game {
     }
     /// Moves the release/swap cursor.
     pub fn move_join_cursor(&mut self, down: bool) {
-        let count = self.join_choices().len();
+        let Some(join) = &self.pending_join else {
+            return;
+        };
+        let boxed = matches!(
+            join.stage,
+            JoinStage::Kind | JoinStage::ReleaseMenu | JoinStage::SwapMenu
+        );
+        let count = if boxed { 2 } else { self.join_choices().len() };
         if let Some(join) = &mut self.pending_join
             && count > 0
         {
-            join.cursor = if down {
-                (join.cursor + 1) % count
+            // `$74D3`: up and down wrap around the box or list.
+            let at = if boxed {
+                &mut join.menu
             } else {
-                (join.cursor + count - 1) % count
+                &mut join.cursor
+            };
+            *at = if down {
+                (*at + 1) % count
+            } else {
+                (*at + count - 1) % count
             };
         }
     }
@@ -1083,6 +1187,18 @@ impl Game {
         let name = String::from(join.monster.display_name());
         let text = |id: usize, name: &str| crate::battle::result_text(id, name, "", "");
         let mut next = None;
+        // The prompt a list or box stage keeps showing (`$13`/`$22`, `$18`).
+        let prompt = |game: &Self, join: &PendingJoin, stage: JoinStage| {
+            let mut shown = join.clone();
+            shown.stage = stage;
+            let id = match stage {
+                JoinStage::Release | JoinStage::ReleaseMenu if shown.eggs => 0x22,
+                JoinStage::Release | JoinStage::ReleaseMenu => 0x13,
+                _ => 0x18,
+            };
+            let _ = game;
+            text(id, &name)
+        };
         let message = match (join.stage, yes) {
             (JoinStage::Ask | JoinStage::RosterFull, false) => text(0x12, &name),
             (JoinStage::Ask, true) if self.party.len() + self.reserve.len() >= 20 => {
@@ -1093,74 +1209,166 @@ impl Game {
                 next = Some(JoinStage::Name);
                 text(0x17, &name)
             }
+            // `$5E7A`: yes goes to "Which one?" (`$1F`).
             (JoinStage::RosterFull, true) => {
-                next = Some(JoinStage::Release);
-                text(0x13, &name)
+                next = Some(JoinStage::Kind);
+                join.menu = 0;
+                text(0x1a, &name)
             }
-            (JoinStage::Release, false) => {
+            // `$6829`/`$67F0`: B goes back to the `$11` question (state 4).
+            (JoinStage::Kind, false) => {
                 next = Some(JoinStage::RosterFull);
                 text(0x11, &name)
             }
+            // `$67F0`: the chosen kind, or `$1C` "No eggs." and the question
+            // again when the roster holds none (`$5ED7`).
+            (JoinStage::Kind, true) => {
+                join.eggs = join.menu == 1;
+                join.cursor = 0;
+                if self.kind_records(join.eggs, true).is_empty() {
+                    next = Some(JoinStage::Kind);
+                    format!("{} {}", text(0x1c, &name), text(0x1a, &name))
+                } else {
+                    next = Some(JoinStage::Release);
+                    prompt(self, &join, JoinStage::Release)
+                }
+            }
+            // `$614F`: B on the list goes back to "Which one?".
+            (JoinStage::Release, false) => {
+                next = Some(JoinStage::Kind);
+                join.menu = usize::from(join.eggs);
+                text(0x1a, &name)
+            }
+            // `$614F`: A opens the INFO / release box (`$61F9`).
             (JoinStage::Release, true) => {
+                next = Some(JoinStage::ReleaseMenu);
+                join.menu = 0;
+                prompt(self, &join, JoinStage::Release)
+            }
+            (JoinStage::ReleaseMenu, false) => {
+                next = Some(JoinStage::Release);
+                prompt(self, &join, JoinStage::Release)
+            }
+            (JoinStage::ReleaseMenu, true) if join.menu == 0 => {
+                next = Some(JoinStage::Info);
+                join.swap_info = false;
+                prompt(self, &join, JoinStage::Release)
+            }
+            // `$61F9`: the lead cannot go when no other member stands
+            // (`CA8D` = 1 or `CB0B` bit 7 of the second member); `$24` and
+            // back to "Which one?" (`$1F`).
+            (JoinStage::ReleaseMenu, true) => {
+                let records = self.join_records(&join);
+                let slot = records
+                    .get(join.cursor)
+                    .copied()
+                    .unwrap_or(crate::farm::NO_SLOT);
                 let lead_alone =
                     self.party.len() == 1 || self.party.get(1).is_some_and(|m| m.hp == 0);
-                if join.cursor == 0 && lead_alone && !self.party.is_empty() {
-                    next = Some(JoinStage::Release);
-                    text(0x24, &name)
+                if self.party.first().is_some_and(|m| m.slot == slot) && lead_alone {
+                    next = Some(JoinStage::Kind);
+                    join.menu = usize::from(join.eggs);
+                    format!("{} {}", text(0x24, &name), text(0x1a, &name))
                 } else {
-                    let released = if join.cursor < self.party.len() {
-                        let m = self.party.remove(join.cursor);
+                    // `$51:$65DE` marks the chosen party slot empty (`C0D8`) and
+                    // `$6650` compacts `CA8E`-`CA91`, as `remove` does here.
+                    let released = if let Some(at) = self.party.iter().position(|m| m.slot == slot)
+                    {
+                        let m = self.party.remove(at);
                         if self.active_index >= self.party.len() {
                             self.active_index = 0;
                         }
-                        m
+                        Some(m)
                     } else {
-                        self.reserve.remove(join.cursor - self.party.len())
+                        self.reserve
+                            .iter()
+                            .position(|m| m.slot == slot)
+                            .map(|at| self.reserve.remove(at))
                     };
                     next = Some(JoinStage::Name);
-                    format!(
-                        "{} {}",
-                        text(0x14, &String::from(released.display_name())),
-                        text(0x17, &name)
-                    )
+                    let first = match &released {
+                        // `$62AA`: an egg gets `$1D`, a monster `$14`.
+                        Some(m) if m.egg => text(0x1d, &name),
+                        Some(m) => text(0x14, &String::from(m.display_name())),
+                        None => String::new(),
+                    };
+                    format!("{first} {}", text(0x17, &name))
                 }
+            }
+            // `$6655`: the INFO screen ends on A or B, back to the list.
+            (JoinStage::Info, _) => {
+                let back = if join.swap_info {
+                    JoinStage::Swap
+                } else {
+                    JoinStage::Release
+                };
+                next = Some(back);
+                prompt(self, &join, back)
             }
             (JoinStage::Name, _) => {
                 next = Some(JoinStage::Quest);
                 text(0x15, &name)
             }
             (JoinStage::Quest, false) => {
+                join.monster.slot = crate::farm::NO_SLOT;
                 self.reserve.push(join.monster.clone());
+                self.normalize_roster();
                 text(0x16, &name)
             }
             (JoinStage::Quest, true) if self.party.len() < 3 => {
+                join.monster.slot = crate::farm::NO_SLOT;
                 self.party.push(join.monster.clone());
+                self.normalize_roster();
                 String::new()
             }
             (JoinStage::Quest, true) => {
                 next = Some(JoinStage::Swap);
+                join.cursor = 0;
                 text(0x18, &name)
             }
             (JoinStage::Swap, false) => {
                 next = Some(JoinStage::Quest);
                 text(0x15, &name)
             }
+            // `$64DB`: A opens the INFO / send box (`$658A`).
             (JoinStage::Swap, true) => {
-                let leaving = if join.cursor < self.party.len() {
+                next = Some(JoinStage::SwapMenu);
+                join.menu = 0;
+                prompt(self, &join, JoinStage::Swap)
+            }
+            (JoinStage::SwapMenu, false) => {
+                next = Some(JoinStage::Swap);
+                prompt(self, &join, JoinStage::Swap)
+            }
+            (JoinStage::SwapMenu, true) if join.menu == 0 => {
+                next = Some(JoinStage::Info);
+                join.swap_info = true;
+                prompt(self, &join, JoinStage::Swap)
+            }
+            (JoinStage::SwapMenu, true) => {
+                let mut leaving = if join.cursor < self.party.len() {
                     let m = self.party.remove(join.cursor);
+                    join.monster.slot = crate::farm::NO_SLOT;
                     self.party.push(join.monster.clone());
                     m
                 } else {
                     join.monster.clone()
                 };
                 let message = text(0x19, &String::from(leaving.display_name()));
+                leaving.slot = if join.cursor < self.party.len() {
+                    leaving.slot
+                } else {
+                    crate::farm::NO_SLOT
+                };
                 self.reserve.push(leaving);
+                self.normalize_roster();
                 message
             }
         };
         if let Some(stage) = next {
             join.stage = stage;
-            if stage != JoinStage::Release || join.cursor >= self.join_choices_len(&join) {
+            let len = self.join_choices_len(&join);
+            if len == 0 || join.cursor >= len {
                 join.cursor = 0;
             }
             self.pending_join = Some(join);
@@ -1170,8 +1378,10 @@ impl Game {
     }
     fn join_choices_len(&self, join: &PendingJoin) -> usize {
         match join.stage {
-            JoinStage::Release => self.party.len() + self.reserve.len(),
-            JoinStage::Swap => self.party.len() + 1,
+            JoinStage::Release | JoinStage::ReleaseMenu | JoinStage::Info if !join.swap_info => {
+                self.join_records(join).len()
+            }
+            JoinStage::Swap | JoinStage::SwapMenu | JoinStage::Info => self.party.len() + 1,
             _ => 0,
         }
     }
