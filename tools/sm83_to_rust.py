@@ -42,6 +42,10 @@ PAIR_SET = {"bc": "h.set_bc", "de": "h.set_de", "hl": "h.set_hl"}
 NO_NATIVE = {0x1577, 0x1589, 0x1627}
 
 
+def inbank(target: int) -> bool:
+    return 0x4000 <= target < 0x8000
+
+
 class Unsupported(Exception):
     pass
 
@@ -60,7 +64,12 @@ def set8(r: str, expr: str) -> str:
 
 class Translator:
     def __init__(self, rom: bytes, bank: int, entries: set[int], home_native: dict[int, str],
-                 table_len: dict[int, int]):
+                 table_len: dict[int, int], unwinders: frozenset[int] = frozenset()):
+        self.unwinders = unwinders
+        self.depth: dict[int, int] = {}
+        self.pops_caller = False
+        self.jphl: dict[int, list[int]] = {}
+        self.indirect: dict[int, list[int]] = {}
         self.bank = bank
         self.data = bytes(0x4000) + rom[bank * 0x4000:(bank + 1) * 0x4000]
         self.entries = entries
@@ -70,7 +79,10 @@ class Translator:
         self.writes: set[int] = set()
 
     def decode(self, addr: int) -> tuple[int, str]:
-        return instruction(self.data, addr)
+        try:
+            return instruction(self.data, addr)
+        except (ValueError, IndexError):
+            raise Unsupported(f"undecodable instruction at {addr:04X}")
 
     def rst00_table(self, start: int, extra: dict[int, int]) -> list[int]:
         """Targets of the inline word table after a `rst $00` at `start`."""
@@ -103,7 +115,7 @@ class Translator:
                 if m:
                     target = int(m.group(3), 16)
                     cond = m.group(2)
-                    if target < 0x4000:
+                    if not inbank(target):
                         if not cond:
                             break
                     elif cond:
@@ -120,9 +132,26 @@ class Translator:
                 if op in ("ret", "reti") and text in ("ret", "reti"):
                     break
                 if text == "jp hl":
-                    raise Unsupported(f"jp hl at {a:04X}")
+                    table = self.rst00_table(nxt, {})
+                    if not table:
+                        raise Unsupported(f"jp hl without a table at {a:04X}")
+                    self.jphl[a] = table
+                    calls.update(table)
+                    break
                 m = re.match(r"call (?:(nz|z|nc|c),)?\$([0-9A-F]{4})$", text)
-                if m:
+                if m and int(m.group(2), 16) == 8:
+                    # `call $0008`: HL points at a word table slot; call the routine it names
+                    prior = [x for x in sorted(instrs) if x < a][-8:]
+                    base = next((int(mm.group(1), 16) for x in reversed(prior)
+                                 if (mm := re.match(r"ld hl,\$([0-9A-F]{4})$", instrs[x][1]))), None)
+                    if base is None or not inbank(base):
+                        raise Unsupported(f"call $0008 without a table at {a:04X}")
+                    table = self.rst00_table(base, {})
+                    if not table:
+                        raise Unsupported(f"empty call $0008 table at {a:04X}")
+                    self.indirect[a] = table
+                    calls.update(table)
+                elif m:
                     calls.add(int(m.group(2), 16))
                 if text == "rst $00":
                     table = self.rst00_table(nxt, {})
@@ -140,15 +169,50 @@ class Translator:
                 a = nxt
         return instrs, labels, tables, calls
 
+    def check_stack(self, entry: int, instrs, labels) -> None:
+        """Reject routines that pop more than they push (inline-argument callers)."""
+        best: dict[int, int] = {}
+        work = [(entry, 0)]
+        while work:
+            a, depth = work.pop()
+            while a in instrs:
+                if best.get(a, 1 << 30) <= depth:
+                    break
+                best[a] = depth
+                nxt, text = instrs[a]
+                if text.startswith("push"):
+                    depth += 1
+                elif text.startswith("pop"):
+                    depth -= 1
+                    if depth < 0:
+                        if text != "pop af" or depth < -1:
+                            raise Unsupported(f"pop of the caller's stack at {a:04X}")
+                        self.pops_caller = True
+                m = re.match(r"(jr|jp) (?:(nz|z|nc|c),)?\$([0-9A-F]{4})$", text)
+                if m:
+                    t = int(m.group(3), 16)
+                    if t in instrs:
+                        work.append((t, depth))
+                    if not m.group(2):
+                        break
+                elif text in ("ret", "reti", "rst $00", "jp hl"):
+                    break
+                a = nxt
+        self.depth = {k: v for k, v in best.items()}
+
     # ---- code generation -------------------------------------------------
 
     def translate(self, entry: int, doc: str):
         instrs, labels, tables, calls = self.explore(entry)
+        self.check_stack(entry, instrs, labels)
+        self.keeps_ret = entry in self.unwinders or self.pops_caller
         addrs = sorted(instrs)
         outside: set[int] = set()
         reads: set[int] = set()
+        self.rst_ptr = []
         rst_index: list[tuple[int, int]] = []
-        uses_stack = any(t.startswith(("push", "pop")) for _, t in instrs.values())
+        uses_stack = any(t.startswith(("push", "pop")) and not (t == "pop af" and self.depth.get(x, 1) == 0)
+                         for x, (_, t) in instrs.items())
         lines: list[str] = []
         starts = sorted(labels | {entry})
         # block boundaries: labels, and instruction after any branch
@@ -196,6 +260,8 @@ class Translator:
                             if t in self.entries and t != entry and t not in instrs})
         out.append(doc)
         out.append(f"pub fn {name}(h: &mut Home) {{")
+        if self.keeps_ret:
+            out.append("    let my_ret = h.ret_addr;")
         if uses_stack:
             out.append("    let mut st: Vec<u16> = Vec::new();")
         straight = len(body) == 1 and not any(
@@ -206,6 +272,8 @@ class Translator:
                 lines_.pop()
             for ln in lines_:
                 out.append("    " + ln)
+            if not lines_:
+                out[-1] = out[-1].replace("(h: &mut Home)", "(_h: &mut Home)")
             out.append("}")
         else:
             out.append(f"    let mut pc: u16 = 0x{entry:04X};")
@@ -218,6 +286,8 @@ class Translator:
                 out.append("            }")
             for t in tail_arms:
                 out.append(f"            0x{t:04X} => {{")
+                if self.keeps_ret and t in self.unwinders:
+                    out.append("                h.ret_addr = my_ret;")
                 out.append(f"                b{self.bank:02x}_{t:04x}(h);")
                 out.append("                return;")
                 out.append("            }")
@@ -226,12 +296,13 @@ class Translator:
             out.append("    }")
             out.append("}")
         text = "\n".join(out)
+        tail_targets = set(self.tails) | set(tail_arms) | {t for tb in self.jphl.values() for t in tb}
         calls = calls | self.tails | set(tail_arms)
-        return text, dict(writes=self.writes, tables=tables, calls=calls, outside=outside, reads=reads, rst_index=rst_index,
+        return text, dict(tail_targets=tail_targets, pops=self.pops_caller, writes=self.writes, tables=tables, calls=calls, outside=outside, reads=reads, rst_index=rst_index, rst_ptr=self.rst_ptr,
                           covered=set(instrs), blocks=[s for s, _ in body])
 
     def native_call(self, target: int, outside: set[int]) -> str:
-        if target >= 0x4000:
+        if inbank(target):
             return f"b{self.bank:02x}_{target:04x}(h);"
         if target in self.home_native:
             return f'dispatch("{self.home_native[target]}", h);'
@@ -247,29 +318,56 @@ class Translator:
         if m:
             target = int(m.group(3), 16)
             cond = m.group(2)
-            if target < 0x4000:
+            if not inbank(target):
                 call = self.native_call(target, outside)
                 if cond:
                     return [f"if {COND[cond]} {{", f"    {call}", "    return;", "}"], False
                 return [call, "return;"], True
             if not cond and target in self.entries and target != entry:
                 self.tails.add(target)
-                return [f"b{self.bank:02x}_{target:04x}(h);", "return;"], True
+                pre = ["h.ret_addr = my_ret;"] if target in self.unwinders else []
+                return pre + [f"b{self.bank:02x}_{target:04x}(h);", "return;"], True
             if cond:
                 return [f"if {COND[cond]} {{", f"    pc = 0x{target:04X};", "    continue;", "}"], False
             return [f"pc = 0x{target:04X};", "continue;"], True
+        if t == "jp hl":
+            table = sorted(set(self.jphl[a]))
+            self.tails.update(table)
+            pre = "h.ret_addr = my_ret;" if self.keeps_ret else ""
+            arms = []
+            for tg in table:
+                arms.append(f"0x{tg:04X} => {{")
+                if tg in self.unwinders and pre:
+                    arms.append("    " + pre)
+                arms.append(f"    b{self.bank:02x}_{tg:04x}(h);")
+                arms.append("}")
+            return ["match h.hl() {"] + arms + ["_ => h.call_out(h.hl()),", "}", "return;"], True
+        unwind = ["h.unwind = true;"] if self.depth.get(a, 0) < 0 else []
         if t in ("ret", "reti"):
-            return ["return;"], True
+            return unwind + ["return;"], True
         m = re.match(r"ret (nz|z|nc|c)$", t)
         if m:
-            return [f"if {COND[m.group(1)]} {{", "    return;", "}"], False
+            return [f"if {COND[m.group(1)]} {{"] + ["    " + u for u in unwind] + ["    return;", "}"], False
         m = re.match(r"call (?:(nz|z|nc|c),)?\$([0-9A-F]{4})$", t)
         if m:
             target = int(m.group(2), 16)
+            if target == 8:
+                arms = ["h.a = h.rd(h.hl());", "h.set_hl(h.hl().wrapping_add(1));", "h.h = h.rd(h.hl());",
+                        "h.l = h.a;", "match h.hl() {"]
+                for tg in sorted(set(self.indirect[a])):
+                    arms.append(f"0x{tg:04X} => b{self.bank:02x}_{tg:04x}(h),")
+                arms += ["_ => h.call_out(h.hl()),", "}"]
+                if m.group(1):
+                    return [f"if {COND[m.group(1)]} {{"] + ["    " + x for x in arms] + ["}"], False
+                return arms, False
             call = self.native_call(target, outside)
+            if inbank(target) and target in self.unwinders:
+                guard = [f"h.ret_addr = 0x{nxt:04X};", call, "if h.unwind {", "    h.unwind = false;", "    return;", "}"]
+            else:
+                guard = [call]
             if m.group(1):
-                return [f"if {COND[m.group(1)]} {{", f"    {call}", "}"], False
-            return [call], False
+                return [f"if {COND[m.group(1)]} {{"] + ["    " + g for g in guard] + ["}"], False
+            return guard, False
         m = re.match(r"rst \$([0-9A-F]{2})$", t)
         if m:
             vec = int(m.group(1), 16)
@@ -296,6 +394,16 @@ class Translator:
                     pm = re.match(r"ld a,\[\$([0-9A-F]{4})\]$", instrs[prev[0]][1])
                     if pm:
                         rst_index.append((int(pm.group(1), 16), len(table)))
+                # `ldh a,[lo]; add a,K; ld l,a; ldh a,[hi]; adc a,0; ld h,a; ld a,[hl]`: an
+                # index byte K bytes into the struct the HRAM pointer names
+                seq = [instrs[x][1] for x in sorted(instrs) if x < a][-7:]
+                pm = (re.match(r"ldh a,\[\$([0-9A-F]{2})\]$", seq[0]) if len(seq) == 7 else None)
+                if pm and re.match(r"add a, ?\$([0-9A-F]{2})$", seq[1]) and seq[2] == "ld l,a" \
+                        and re.match(r"ldh a,\[\$([0-9A-F]{2})\]$", seq[3]) \
+                        and re.match(r"adc a, ?\$00$", seq[4]) and seq[5] == "ld h,a" and seq[6] == "ld a,[hl]":
+                    hi = re.match(r"ldh a,\[\$([0-9A-F]{2})\]$", seq[3]).group(1)
+                    off = re.match(r"add a, ?\$([0-9A-F]{2})$", seq[1]).group(1)
+                    self.rst_ptr.append((0xFF00 + int(pm.group(1), 16), 0xFF00 + int(hi, 16), int(off, 16), len(table)))
                 return lines, True
             if vec == 0x38:
                 return ["h.e = 1;", "h.a = h.rd(h.de());", "h.a = h.inc8(h.a);",
@@ -361,6 +469,10 @@ class Translator:
             if r == "af":
                 return ["st.push(u16::from(h.a) << 8 | u16::from(h.zero) << 7 | u16::from(h.carry) << 4);"], False
             return [f"st.push({PAIR_GET[r]});"], False
+        if t == "pop af" and self.depth.get(a, 1) == 0:
+            # the caller's return address is discarded into AF: A and the flags take its bytes
+            return ["h.a = (my_ret >> 8) as u8;", "h.zero = my_ret & 0x80 != 0;",
+                    "h.carry = my_ret & 0x10 != 0;"], False
         m = re.match(r"pop (bc|de|hl|af)$", t)
         if m:
             r = m.group(1)
@@ -373,7 +485,7 @@ class Translator:
         if m:
             fn = "inc8" if m.group(1) == "inc" else "dec8"
             return [f"let v = {get8(m.group(2))};", f"let v = h.{fn}(v);", set8(m.group(2), "v")], False
-        m = re.match(r"(add a,|adc a,|sub|sbc a,|and|xor|or|cp) ?(?:([abcdehl]|\[hl\])|\$([0-9A-F]{2}))$", t)
+        m = re.match(r"(add a,|adc a,|sub|sbc a,|and|xor|or|cp) (?:([abcdehl]|\[hl\])|\$([0-9A-F]{2}))$", t)
         if m:
             op = m.group(1).split()[0].rstrip(",")
             src = get8(m.group(2)) if m.group(2) else f"0x{imm(m.group(3)):02X}"
@@ -440,9 +552,12 @@ def describe(bank: int, entry: int, info: dict) -> str:
         facts.append("dispatches through `rst $00` jump tables of "
                      + ", ".join(str(len(t)) for t in info["tables"].values()) + " entries")
     homes = sorted(c for c in info["calls"] if c < 0x4000)
+    ram = sorted(c for c in info["calls"] if c >= 0x8000)
+    if ram:
+        facts.append("calls RAM/HRAM " + ", ".join(f"`${c:04X}`" for c in ram))
     if homes:
         facts.append("calls home routines " + ", ".join(f"`$00:${c:04X}`" for c in homes))
-    banks = sorted(c for c in info["calls"] if c >= 0x4000)
+    banks = sorted(c for c in info["calls"] if inbank(c))
     if banks:
         facts.append("calls " + ", ".join(f"`${bank:02X}:${c:04X}`" for c in banks[:8])
                      + (" ..." if len(banks) > 8 else ""))
@@ -463,6 +578,8 @@ def main() -> int:
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--functions", type=Path, required=True,
                         help="JSON list of {addr, size, doc, ported} for the bank")
+    parser.add_argument("--outside", type=lambda v: int(v, 0), action="append", default=[],
+                        help="home-bank routine to record as an outside call instead of running natively")
     parser.add_argument("--table-len", type=Path, help="JSON {addr_of_table: count}")
     args = parser.parse_args()
     rom = args.rom.read_bytes()
@@ -474,7 +591,7 @@ def main() -> int:
     home_native = {}
     for name, sp in home.SPECS.items():
         # the LZ loaders read their source through a bank switch the oracle does not model
-        if sp["entry"] in NO_NATIVE:
+        if sp["entry"] in NO_NATIVE or sp["entry"] in args.outside:
             continue
         if not sp["ignore"] and not sp["halt"] and not sp["frame"] and sp["bank"] == 1:
             home_native.setdefault(sp["entry"], sp["native"])
@@ -497,7 +614,7 @@ def main() -> int:
             continue
         done[entry] = (text, info)
         for target in sorted(info["calls"]):
-            if target >= 0x4000 and target not in done and target not in failed:
+            if inbank(target) and target not in done and target not in failed:
                 entries.add(target)
                 queue.append(target)
     # a unit calls another unit natively, so units that failed poison their callers
@@ -505,7 +622,7 @@ def main() -> int:
     while changed:
         changed = False
         for entry in list(done):
-            if any(c in failed for c in done[entry][1]["calls"] if c >= 0x4000):
+            if any(c in failed for c in done[entry][1]["calls"] if inbank(c)):
                 failed[entry] = f"calls an unsupported unit"
                 del done[entry]
                 changed = True
@@ -514,6 +631,19 @@ def main() -> int:
     for entry in sorted(done):
         tr = Translator(rom, args.bank, entries, home_native, table_len)
         final[entry] = tr.translate(entry, "")
+    # units that discard their caller's return address make the caller return too
+    unwinders = {e for e, (_, i) in final.items() if i["pops"]}
+    grew = True
+    while grew:
+        grew = False
+        for e, (_, i) in final.items():
+            if e not in unwinders and i["tail_targets"] & unwinders:
+                unwinders.add(e)
+                grew = True
+    if unwinders:
+        for entry in sorted(final):
+            tr = Translator(rom, args.bank, entries, home_native, table_len, frozenset(unwinders))
+            final[entry] = tr.translate(entry, "")
     names = {e: f"b{args.bank:02x}_{e:04x}" for e in final}
     rust = [
         "//! Bank `$%02X` routines translated onto the `Home` register model by `tools/sm83_to_rust.py`." % args.bank,
@@ -523,6 +653,8 @@ def main() -> int:
         "//! same effect on registers, memory and the zero / carry flags. Calls into the home bank",
         "//! go to the native ports in `home_routines`, or are logged as outside calls when none",
         "//! exists. `tests/test_rom_bank%02x.py` runs each routine against the ROM bytes." % args.bank,
+        "",
+        "#![allow(clippy::self_assignment, clippy::almost_swapped, clippy::vec_init_then_push, dead_code)]",
         "",
         "use crate::home_cpu::Home;",
         "use crate::home_routines::dispatch as home_dispatch;",
@@ -561,7 +693,7 @@ def main() -> int:
             return seen
         seen.add(entry)
         for c in final[entry][1]["calls"]:
-            if c >= 0x4000:
+            if inbank(c):
                 transitive(c, seen)
         return seen
     specs = []
@@ -570,20 +702,22 @@ def main() -> int:
         out: set[int] = set()
         reads: set[int] = set()
         rst_index: list[tuple[int, int]] = []
+        rst_ptr: list[tuple[int, int, int, int]] = []
         home_calls: set[int] = set()
         for u in units:
             info = final[u][1]
             out |= info["outside"]
             reads |= info["reads"]
             rst_index += info["rst_index"]
-            home_calls |= {c for c in info["calls"] if c < 0x4000 and c in home_native}
+            rst_ptr += info["rst_ptr"]
+            home_calls |= {c for c in info["calls"] if not inbank(c) and c in home_native}
         for c in home_calls:
             sp = next(s for s in home.SPECS.values() if s["entry"] == c)
             out |= set(sp["out"])
             reads |= set(getattr(sp.get("gen"), "reads", ()))
         out.add(0x0010)
         specs.append(dict(addr=entry, name=names[entry], out=sorted(out), reads=sorted(reads),
-                          rst_index=sorted(set(rst_index)),
+                          rst_index=sorted(set(rst_index)), rst_ptr=sorted(set(rst_ptr)),
                           blocks=final[entry][1]["blocks"],
                           home_calls=sorted(home_calls)))
     args.spec.write_text(json.dumps(dict(bank=args.bank, units=specs, failed={f"{k:04X}": v for k, v in failed.items()}), indent=1))

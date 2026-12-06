@@ -28,6 +28,10 @@ pub struct Home {
     pub carry: bool,
     pub mem: Vec<u8>,
     pub log: Vec<Event>,
+    /// Return address of the routine being run (what a `pop af` of the caller's frame sees).
+    pub ret_addr: u16,
+    /// Set when a routine discarded its caller's frame: the caller must return too.
+    pub unwind: bool,
 }
 
 impl Default for Home {
@@ -50,6 +54,8 @@ impl Home {
             carry: false,
             mem: vec![0; 0x10000],
             log: Vec::new(),
+            ret_addr: 0xFFFF,
+            unwind: false,
         }
     }
 

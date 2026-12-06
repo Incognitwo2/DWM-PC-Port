@@ -2344,6 +2344,11 @@ pub fn window_decimal_bc_trim_2071(h: &mut Home) {
     window_trim_from(h, 1);
 }
 
+/// `$00:$20AD`: the tens and ones digits of the same sequence.
+pub fn window_decimal_bc_tail_20ad(h: &mut Home) {
+    window_digits_from(h, 2);
+}
+
 pub fn window_decimal_bc_trim_2082(h: &mut Home) {
     window_trim_from(h, 2);
 }
@@ -5202,6 +5207,7 @@ pub fn dispatch(name: &str, h: &mut Home) -> bool {
         "window_decimal_bc_trim" => window_decimal_bc_trim(h),
         "window_decimal_bc_trim_2071" => window_decimal_bc_trim_2071(h),
         "window_decimal_bc_trim_2082" => window_decimal_bc_trim_2082(h),
+        "window_decimal_bc_tail_20ad" => window_decimal_bc_tail_20ad(h),
         "party_panel" => party_panel(h),
         "party_entry" => party_entry(h),
         "draw_panel" => draw_panel(h),

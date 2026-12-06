@@ -1,10 +1,22 @@
 pub mod ai_scripts;
-pub mod home_cpu;
+pub mod bank01_routines;
+pub mod bank02_routines;
+pub mod bank03_routines;
+pub mod bank06_routines;
+pub mod bank07_routines;
 pub mod bank09_routines;
-pub mod home_routines;
+pub mod bank0a_routines;
+pub mod bank12_routines;
+pub mod bank15_routines;
 pub mod bank4c_map;
 pub mod bank51_map;
+pub mod bank52_routines;
+pub mod bank53_routines;
+pub mod bank55_routines;
+pub mod bank5f_routines;
 pub mod combat_rules;
+pub mod home_cpu;
+pub mod home_routines;
 pub mod join_score;
 #[allow(dead_code)]
 pub mod data {

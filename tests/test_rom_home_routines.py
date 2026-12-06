@@ -784,6 +784,7 @@ spec('link_teardown', 0x1D45, gen_teardown, out=(0x1DA2,), n=120, budget=300000)
 
 spec('window_decimal_bc_trim_2071', 0x2071, gen_dec_bc, n=200, budget=200000)
 spec('window_decimal_bc_trim_2082', 0x2082, gen_dec_bc, n=200, budget=200000)
+spec('window_decimal_bc_tail_20ad', 0x20AD, gen_dec_bc, n=200, budget=200000)
 
 
 def gen_party(rng):

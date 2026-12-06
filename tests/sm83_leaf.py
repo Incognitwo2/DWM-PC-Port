@@ -79,6 +79,7 @@ class LeafCpu:
                 self.stubs[pc](self)
                 pc = self.stack.pop()
                 continue
+            self.pc = pc
             visited = getattr(self, 'visited', None)
             if visited is not None:
                 visited.add(pc)

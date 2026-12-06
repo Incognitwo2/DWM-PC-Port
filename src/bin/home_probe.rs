@@ -49,7 +49,20 @@ fn main() {
         }
         base.extend_from_slice(&h.mem[0x8000..]);
         assert!(
-            dispatch(&name, &mut h) || dwm_port::bank09_routines::dispatch(&name, &mut h),
+            dispatch(&name, &mut h)
+                || dwm_port::bank09_routines::dispatch(&name, &mut h)
+                || dwm_port::bank07_routines::dispatch(&name, &mut h)
+                || dwm_port::bank0a_routines::dispatch(&name, &mut h)
+                || dwm_port::bank12_routines::dispatch(&name, &mut h)
+                || dwm_port::bank02_routines::dispatch(&name, &mut h)
+                || dwm_port::bank52_routines::dispatch(&name, &mut h)
+                || dwm_port::bank53_routines::dispatch(&name, &mut h)
+                || dwm_port::bank01_routines::dispatch(&name, &mut h)
+                || dwm_port::bank03_routines::dispatch(&name, &mut h)
+                || dwm_port::bank06_routines::dispatch(&name, &mut h)
+                || dwm_port::bank15_routines::dispatch(&name, &mut h)
+                || dwm_port::bank55_routines::dispatch(&name, &mut h)
+                || dwm_port::bank5f_routines::dispatch(&name, &mut h),
             "unknown routine {name}"
         );
         let mut s = format!(

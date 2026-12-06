@@ -51,6 +51,10 @@
 - `src/home_bank.rs` — Earlier per-function bank `$00` leaf ports (checked by `tests/test_rom_home_leaf.py`).
 - `src/home_routines.rs` — Remaining bank `$00` ports (slot/record lookups, stat arithmetic, LZ and fades, party sprites, sound engine and command interpreter, wave RAM, OAM builder, frame body and vectors) and the name table `dispatch` used by `home-probe`.
 
+- `src/bank07_routines.rs` — Generated bank `$07` field-menu translations (`b07_XXXX`) and `dispatch`; oracle data in `tests/bank07_units.json`, test in `tests/test_rom_bank07.py`.
+- `src/bank0a_routines.rs`, `src/bank12_routines.rs` — Generated bank `$0A` / `$12` translations (`b0a_XXXX`, `b12_XXXX`) and `dispatch`; oracle data in `tests/bank0a_units.json` / `tests/bank12_units.json`, tests in `tests/test_rom_bank0a.py` / `tests/test_rom_bank12.py`.
+- `src/bank01_routines.rs`, `bank03_`, `bank06_`, `bank15_`, `bank55_`, `bank5f_routines.rs` — Generated bank `$01`/`$03`/`$06`/`$15`/`$55`/`$5F` translations (`bNN_XXXX`) and `dispatch`; oracle data in `tests/bank01_units.json` etc., tests in `tests/test_rom_bank01.py` etc., `tools/bank5f_tables.json` (jump-table size).
+- `src/bank02_routines.rs`, `src/bank52_routines.rs`, `src/bank53_routines.rs` — Generated bank `$02` / `$52` / `$53` translations (`b02_XXXX`, `b52_XXXX`, `b53_XXXX`) and `dispatch`; oracle data in `tests/bank02_units.json` etc., tests in `tests/test_rom_bank02.py` / `..52.py` / `..53.py`; function lists in `tools/bank*_functions.json`, `tools/bank52_tables.json` (jump-table sizes).
 - `src/bank09_routines.rs` — Generated bank `$09` service-menu translations (`b09_XXXX` per ROM routine) and their `dispatch` table; regenerate with `tools/sm83_to_rust.py` (see the header of that tool). `tests/bank09_units.json` is its oracle spec data.
 
 ### Oracle Probe Binaries (`src/bin/`)

@@ -6,6 +6,8 @@
 //! go to the native ports in `home_routines`, or are logged as outside calls when none
 //! exists. `tests/test_rom_bank09.py` runs each routine against the ROM bytes.
 
+#![allow(clippy::self_assignment, clippy::almost_swapped, dead_code)]
+
 use crate::home_cpu::Home;
 use crate::home_routines::dispatch as home_dispatch;
 
@@ -1208,7 +1210,7 @@ pub fn b09_434a(h: &mut Home) {
     }
 }
 
-/// `$09:$43B7`: calls home routines `$00:$20AD`; calls `$09:$43E9`; hands off to `$20AD`.
+/// `$09:$43B7`: calls home routines `$00:$20AD`; calls `$09:$43E9`.
 /// Translated from the ROM bytes; checked against them by the bank oracle.
 pub fn b09_43b7(h: &mut Home) {
     let mut st: Vec<u16> = Vec::new();
@@ -1223,7 +1225,7 @@ pub fn b09_43b7(h: &mut Home) {
                 h.c = h.rd(h.hl());
                 h.b = 0x00;
                 h.set_hl(0xC0A0);
-                h.call_out(0x20AD);
+                dispatch_home("window_decimal_bc_tail_20ad", h);
                 let v = st.pop().unwrap_or(0);
                 h.set_hl(v);
                 h.a = h.rd(h.hl());
@@ -1302,7 +1304,7 @@ pub fn b09_43e9(h: &mut Home) {
     h.set_hl(h.hl().wrapping_sub(1));
 }
 
-/// `$09:$43FE`: calls home routines `$00:$20AD`; calls `$09:$43E9`; hands off to `$20AD`.
+/// `$09:$43FE`: calls home routines `$00:$20AD`; calls `$09:$43E9`.
 /// Translated from the ROM bytes; checked against them by the bank oracle.
 pub fn b09_43fe(h: &mut Home) {
     let mut st: Vec<u16> = Vec::new();
@@ -1317,7 +1319,7 @@ pub fn b09_43fe(h: &mut Home) {
                 h.c = h.rd(h.hl());
                 h.b = 0x00;
                 h.set_hl(0xC0A0);
-                h.call_out(0x20AD);
+                dispatch_home("window_decimal_bc_tail_20ad", h);
                 let v = st.pop().unwrap_or(0);
                 h.set_hl(v);
                 h.set_de(0xC0A1);
@@ -1855,7 +1857,7 @@ pub fn b09_4530(h: &mut Home) {
     }
 }
 
-/// `$09:$456D`: reads `$C90C`, `$FFD5`, `$FFD6`; writes `$C90C`, `$FFD5`, `$FFD6`; calls home routines `$00:$1AAD`, `$00:$20AD`; calls `$09:$4076`; hands off to `$20AD`.
+/// `$09:$456D`: reads `$C90C`, `$FFD5`, `$FFD6`; writes `$C90C`, `$FFD5`, `$FFD6`; calls home routines `$00:$1AAD`, `$00:$20AD`; calls `$09:$4076`.
 /// Translated from the ROM bytes; checked against them by the bank oracle.
 pub fn b09_456d(h: &mut Home) {
     let mut st: Vec<u16> = Vec::new();
@@ -1870,7 +1872,7 @@ pub fn b09_456d(h: &mut Home) {
                 h.c = h.rd(h.hl());
                 h.b = 0x00;
                 h.set_hl(0xC0A0);
-                h.call_out(0x20AD);
+                dispatch_home("window_decimal_bc_tail_20ad", h);
                 let v = st.pop().unwrap_or(0);
                 h.set_bc(v);
                 let v = st.pop().unwrap_or(0);
