@@ -1,5 +1,6 @@
 pub mod ai_scripts;
 pub mod home_cpu;
+pub mod bank09_routines;
 pub mod home_routines;
 pub mod bank4c_map;
 pub mod bank51_map;

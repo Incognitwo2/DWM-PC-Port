@@ -1,6 +1,6 @@
 //! Runs one bank $00 home routine on a seeded `Home` and prints the result.
 //!
-//! Usage: `home-probe <routine> [rom-path]`, then one case per stdin line:
+//! Usage: `home-probe <routine> [rom-path [bank]]`, then one case per stdin line:
 //! `a b c d e h l zero carry nseeds (addr val)*`. The ROM's first 32 KiB is
 //! loaded when a path is given. Output per case: `a b c d e h l zero carry`,
 //! the RAM diff (`n (addr val)*` over `$8000..`) and the event log
@@ -13,6 +13,8 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let name = args.get(1).expect("routine name").clone();
     let rom = args.get(2).map(|p| std::fs::read(p).expect("rom"));
+    // Switchable bank mapped at $4000-$7FFF (bank 1 unless given).
+    let bank: usize = args.get(3).map_or(1, |b| b.parse().expect("bank"));
     let stdin = std::io::stdin();
     let out = std::io::stdout();
     let mut out = out.lock();
@@ -27,7 +29,8 @@ fn main() {
         }
         let mut h = Home::new();
         if let Some(rom) = &rom {
-            h.mem[..0x8000].copy_from_slice(&rom[..0x8000]);
+            h.mem[..0x4000].copy_from_slice(&rom[..0x4000]);
+            h.mem[0x4000..0x8000].copy_from_slice(&rom[bank * 0x4000..(bank + 1) * 0x4000]);
         }
         h.a = v[0] as u8;
         h.b = v[1] as u8;
@@ -45,7 +48,10 @@ fn main() {
             h.mem[addr] = v[11 + 2 * i] as u8;
         }
         base.extend_from_slice(&h.mem[0x8000..]);
-        assert!(dispatch(&name, &mut h), "unknown routine {name}");
+        assert!(
+            dispatch(&name, &mut h) || dwm_port::bank09_routines::dispatch(&name, &mut h),
+            "unknown routine {name}"
+        );
         let mut s = format!(
             "{} {} {} {} {} {} {} {} {}",
             h.a,

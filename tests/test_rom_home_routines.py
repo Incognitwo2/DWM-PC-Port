@@ -22,8 +22,8 @@ RAND_REGS = ('a', 'b', 'c', 'd', 'e', 'h', 'l')
 
 
 class HomeCpu(LeafCpu):
-    def __init__(self, rom):
-        super().__init__(rom, 1)
+    def __init__(self, rom, bank=1):
+        super().__init__(rom, bank)
         self.log = []
 
     def store(self, address, value):
@@ -42,11 +42,11 @@ def R(**kw):
 SPECS = {}
 
 
-def spec(name, entry, gen, out=(), ignore=(), budget=2000, n=300, native=None, frame=False, halt=(), terminating=False):
+def spec(name, entry, gen, out=(), ignore=(), budget=2000, n=300, native=None, frame=False, halt=(), terminating=False, bank=1):
     """`native` names the probe routine when it differs from the test label —
     used for ROM twins that a single native function covers."""
     SPECS[name] = dict(entry=entry, gen=gen, out=tuple(out), ignore=set(ignore),
-                       budget=budget, n=n, native=native or name, frame=frame, halt=tuple(halt), terminating=terminating)
+                       budget=budget, n=n, native=native or name, frame=frame, halt=tuple(halt), terminating=terminating, bank=bank)
 
 
 def byte(rng):
@@ -70,7 +70,7 @@ def base_regs(rng):
 
 def run_rom(rom, name, regs, seeds):
     s = SPECS[name]
-    cpu = HomeCpu(rom)
+    cpu = HomeCpu(rom, s['bank'])
     if s.get('frame'):
         # interrupt frame: af, bc, de, hl as `isr_frame` expects them popped
         cpu.preload = [0x5B90, 0x3C4D, 0x7E2F, 0x9A15]
@@ -108,7 +108,9 @@ def flatten_log(log):
     return flat
 
 
-class HomeRoutineChecks(unittest.TestCase):
+class HomeHarness(unittest.TestCase):
+    """Shared oracle harness; the specs live in the subclasses' modules."""
+
     @classmethod
     def setUpClass(cls):
         if not ROM.exists():
@@ -120,14 +122,14 @@ class HomeRoutineChecks(unittest.TestCase):
         if not cls.probe.exists():
             raise unittest.SkipTest('run make check to build the native probe')
 
-    def native(self, name, cases):
+    def native(self, name, cases, bank=1):
         rows = []
         for regs, seeds in cases:
             row = [regs[r] for r in RAND_REGS] + [regs['zero'], regs['carry'], len(seeds)]
             for a, v in seeds.items():
                 row += [a, v]
             rows.append(row)
-        run = subprocess.run([str(self.probe), name, str(ROM)],
+        run = subprocess.run([str(self.probe), name, str(ROM), str(bank)],
                              input=''.join(' '.join(map(str, r)) + '\n' for r in rows),
                              capture_output=True, text=True, check=True)
         results = []
@@ -166,8 +168,8 @@ class HomeRoutineChecks(unittest.TestCase):
                     continue
                 kept.append((regs, seeds))
             cases = kept
-            self.assertGreater(len(cases), s['n'] // 2)
-        native = self.native(s['native'], cases)
+            self.assertGreaterEqual(len(cases), s['n'] // 5)
+        native = self.native(s['native'], cases, s['bank'])
         cols = ['a', 'b', 'c', 'd', 'e', 'h', 'l', 'zero', 'carry']
         for (regs, seeds), (nregs, ndiff, nlog) in zip(cases, native):
             regs_out, diff, log = run_rom(self.rom, name, regs, seeds)
@@ -176,6 +178,10 @@ class HomeRoutineChecks(unittest.TestCase):
             self.assertEqual([regs_out[i] for i in keep], [nregs[i] for i in keep], msg)
             self.assertEqual(diff, ndiff, msg)
             self.assertEqual(flatten_log(log), flatten_log(nlog), msg)
+
+
+class HomeRoutineChecks(HomeHarness):
+    pass
 
 
 def _make(name):

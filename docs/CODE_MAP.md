@@ -51,6 +51,8 @@
 - `src/home_bank.rs` — Earlier per-function bank `$00` leaf ports (checked by `tests/test_rom_home_leaf.py`).
 - `src/home_routines.rs` — Remaining bank `$00` ports (slot/record lookups, stat arithmetic, LZ and fades, party sprites, sound engine and command interpreter, wave RAM, OAM builder, frame body and vectors) and the name table `dispatch` used by `home-probe`.
 
+- `src/bank09_routines.rs` — Generated bank `$09` service-menu translations (`b09_XXXX` per ROM routine) and their `dispatch` table; regenerate with `tools/sm83_to_rust.py` (see the header of that tool). `tests/bank09_units.json` is its oracle spec data.
+
 ### Oracle Probe Binaries (`src/bin/`)
 - `src/bin/combat_probe.rs` — Line-protocol CLI exposing `combat_rules` to Python ROM-oracle tests.
 - `src/bin/breeding_probe.rs` — Line-protocol CLI exposing `breeding` rules to Python ROM-oracle tests.
@@ -60,6 +62,7 @@
 - **Build & Emitters**: `cargo_binary.py` reads Cargo's executable paths for Make. `build.rs` invokes `emit_rust_data.py`, which coordinates the audio, effect, graphics, and story emitters.
 - **ROM Extractors (`data/*.json`)**: `extract_monsters.py`, `extract_enemy_stats.py`, `extract_progression.py`, `extract_skills.py`, `extract_breeding.py`, `extract_gate_data.py`, `extract_items.py`, `extract_battle_text.py`, `extract_graphics.py`, `extract_intro.py`, `extract_story.py`, `rom_lz.py`.
 - **Recorders & CPU Reference**: `sm83.py` (cycle-counted GBC CPU), `cinema_recorder.py`, `effect_recorder.py`, `sound_driver.py`, `battle_rng_trace.py`.
+- **Bank Translation**: `sm83_to_rust.py` turns switchable-bank SM83 routines into `Home` model Rust (`src/bank09_routines.rs`) plus oracle spec data; `bank_triage.py` lists a bank's unported routines.
 - **Inspection & Agent Query Helpers**: `query_data.py` (query `data/*.json`), `code_index.py` (symbol outline / large files), `rom_report.py` (`--summary` / `--bank`), `gb_disasm.py`, `gbc_tiles.py`.
 - **Progress Report**: `progress_report.py` (with the `progress_report.html` template) writes a decomp.dev-style page to `build/progress/index.html`: reachable ROM functions found from the vectors and `rst $10` far calls, marked ported (cited in `src/`) or documented (cited elsewhere), event opcode parity, and per-commit history (`--no-history` skips it).
 

@@ -227,6 +227,20 @@ impl Home {
         self.zero = r == 0;
         r
     }
+    /// `rlc r`: rotate left with carry = old bit 7; zero from the result.
+    pub fn rlc(&mut self, v: u8) -> u8 {
+        let r = v.rotate_left(1);
+        self.carry = v & 0x80 != 0;
+        self.zero = r == 0;
+        r
+    }
+    /// `sra r`: arithmetic shift right (bit 7 kept), carry = old bit 0.
+    pub fn sra(&mut self, v: u8) -> u8 {
+        let r = v >> 1 | (v & 0x80);
+        self.carry = v & 1 != 0;
+        self.zero = r == 0;
+        r
+    }
     /// `rla`: rotate A left through carry; zero is cleared.
     pub fn rla_a(&mut self) {
         let c = self.carry;
