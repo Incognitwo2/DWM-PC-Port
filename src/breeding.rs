@@ -43,6 +43,10 @@ pub mod phase {
 /// (the cartridge's `CA40`/`CAC0`).
 pub const BREED_EGG_SLOT: u16 = 0xf341;
 /// `$0A:$75AB`: the shrine menu's labels.
+/// A `breeding_key` step of this size turns a list's page (Left/Right); ±1 moves within it.
+pub const PAGE_STEP: i32 = 4;
+/// Rows on a list page (`$0A` lists show four names).
+pub const LIST_ROWS: usize = 4;
 pub const MENU_ITEMS: [&str; 3] = ["BREED", "HATCH", "EXIT"];
 
 /// `$04:$6FFB` (event `$60`): hatching costs (plus + 1) × 10 gold.
@@ -643,7 +647,28 @@ impl Game {
             choices.len()
         };
         if step != 0 && count > 0 {
-            self.breed_cursor = (self.breed_cursor as i32 + step).rem_euclid(count as i32) as usize;
+            let listed = matches!(
+                self.breed_phase,
+                PICK_FIRST | PICK_SECOND | PICK_EGG | NPC_PICK
+            );
+            if listed && !self.breed_question() {
+                // `$09:$4256`'s widget: Up/Down wrap within the page, Left/Right turn it
+                // (wrapping) and keep the row when the new page has it.
+                let pages = count.div_ceil(LIST_ROWS);
+                let rows = |page: usize| (count - page * LIST_ROWS).min(LIST_ROWS);
+                let cursor = self.breed_cursor.min(count - 1);
+                let (mut page, mut row) = (cursor / LIST_ROWS, cursor % LIST_ROWS);
+                if step.abs() == PAGE_STEP {
+                    page = (page as i32 + step.signum()).rem_euclid(pages as i32) as usize;
+                    row = row.min(rows(page) - 1);
+                } else {
+                    row = (row as i32 + step).rem_euclid(rows(page) as i32) as usize;
+                }
+                self.breed_cursor = page * LIST_ROWS + row;
+            } else if step.abs() == 1 {
+                self.breed_cursor =
+                    (self.breed_cursor as i32 + step).rem_euclid(count as i32) as usize;
+            }
             return;
         }
         let yes = confirm && self.breed_question() && self.breed_cursor == 0;

@@ -472,10 +472,15 @@ impl Game {
                         _ => {}
                     }
                 }
+                // Left and Right turn a list's page (`crate::breeding::PAGE_STEP`).
                 let step = if up(key) {
                     -1
                 } else if down(key) {
                     1
+                } else if matches!(key, LEFT | 97) {
+                    -crate::breeding::PAGE_STEP
+                } else if matches!(key, RIGHT | 100) {
+                    crate::breeding::PAGE_STEP
                 } else {
                     0
                 };

@@ -2507,6 +2507,10 @@ impl Canvas<'_> {
         } else {
             let item = usize::from(shown == phase::PICK_EGG);
             self.ui_tile(8, 8 + item as i32 * 16, ROM_WINDOW_TILES, 0x19);
+            if shown == phase::PICK_EGG {
+                self.hatch_list(g);
+                return self.shrine_text(g);
+            }
             self.window(0, 16, 7, 11);
             self.ui_text(16, 24, "WHO");
             // Row 4: `$EC`, `$EB` and `$ED` join the rule to the frame.
@@ -2537,6 +2541,12 @@ impl Canvas<'_> {
                     };
                     self.ui_tile(8, y, ROM_WINDOW_TILES, tile);
                 }
+            }
+            // More than one page: the page digit and `$E7` replace two border tiles.
+            if choices.len() > 4 {
+                self.fill(32, 96, 16, 8, self.ui_color(1));
+                self.window_digits(32, 96, &format!("{}", first / 4 + 1));
+                self.ui_tile(40, 96, ROM_WINDOW_TILES, 0xe7 - 0xd0);
             }
             self.window(72, 64, 11, 5);
             if let Some(m) = choices.get(g.breed_cursor).and_then(|&i| g.roster_get(i)) {
@@ -2570,11 +2580,38 @@ impl Canvas<'_> {
             self.rom_window(0xa, 0x7463, LetterSheet::Farm);
             self.ui_tile(112, 8 + at as i32 * 16, ROM_WINDOW_TILES, 0x18);
         }
+        self.shrine_text(g);
+    }
+    fn shrine_text(&mut self, g: &Game) {
         self.window(0, 104, 20, 5);
         if let Some(page) = g.breed_pages.get(g.breed_page) {
             for (row, line) in page.lines().take(2).enumerate() {
                 self.ui_text(8, 112 + row as i32 * 16, truncate(line, 18));
             }
+        }
+    }
+    /// HATCH's egg list (`$0A:$7757`, 12×9 at column 7, row 4): four rows of nine name tiles
+    /// from column 9 and a marker tile in column 18, the cursor in column 8.
+    fn hatch_list(&mut self, g: &Game) {
+        self.rom_window(0xa, 0x7757, LetterSheet::Farm);
+        let mut view = g.clone();
+        view.breed_phase = crate::breeding::phase::PICK_EGG;
+        let choices = view.breed_choices();
+        let first = g.breed_cursor / 4 * 4;
+        for (row, &i) in choices.iter().enumerate().skip(first).take(4) {
+            let y = 40 + (row - first) as i32 * 16;
+            if let Some(m) = g.roster_get(i) {
+                self.ui_text(72, y, truncate(m.display_name(), 9));
+            }
+            if row == g.breed_cursor {
+                self.ui_tile(64, y, ROM_WINDOW_TILES, 0x18);
+            }
+        }
+        // More than one page: the page digit and `$E7` replace two border tiles.
+        if choices.len() > 4 {
+            self.fill(136, 96, 16, 8, self.ui_color(1));
+            self.window_digits(136, 96, &format!("{}", first / 4 + 1));
+            self.ui_tile(144, 96, ROM_WINDOW_TILES, 0xe7 - 0xd0);
         }
     }
 }

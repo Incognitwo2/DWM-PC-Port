@@ -113,14 +113,23 @@ def shop(gold, presses=(), bag=()):
     return ink, ids
 
 
-def shrine(menu, gold, count, presses=()):
+def hatch(gold, count, eggs, presses=()):
+    """The shrine with the last `eggs` of `count` records marked as eggs (`+$63`)."""
+    return shrine(6, gold, count, presses, eggs)
+
+
+def shrine(menu, gold, count, presses=(), eggs=0):
     """The breeding shrine (`$0A:$4BC3`, menus 5/6) with `count` monsters (enemy ids 1..)."""
-    b = battle.setup(list(range(1, count + 1)), [1])
+    b = battle.setup(list(range(1, min(count, 4) + 1)), [1])
     m = b.g.mem
+    for i in range(4, count):
+        b.create(i, i + 1)  # more records, outside the party
     tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
     m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
     m[0xFF40] = 0x93
     set_gold(m, gold)
+    for i in range(count - eggs, count):
+        m[0xCAC1 + 0x95 * i + 0x63] = 1
     run_menu(b, menu, 0x0A, 0x4BC3, presses)
     return settled(b, 0x0A, 0x4BC3)
 
@@ -130,7 +139,7 @@ def shop_sell(gold, presses=()):
 
 
 # name -> (function, number of leading scenario arguments before the presses)
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3)}
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3)}
 
 
 def main():

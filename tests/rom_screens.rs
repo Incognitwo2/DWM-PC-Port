@@ -127,6 +127,7 @@ fn menus_match_the_cartridge_screens() {
     arena_registration(&mut platform);
     shop_menu(&mut platform);
     shrine_menu(&mut platform);
+    hatch_menu(&mut platform);
 }
 
 fn arena_registration(platform: &mut Platform) {
@@ -268,6 +269,59 @@ fn shop_menu(platform: &mut Platform) {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+fn hatch_menu(platform: &mut Platform) {
+    use dwm_port::game::PartyMonster;
+    let mut failures = Vec::new();
+    // Eggs, and joypad presses: HATCH (Down, A), then Down within the egg list.
+    for (eggs, keys) in [
+        (2usize, vec![7u8, 0]),
+        (2, vec![7, 0, 7]),
+        (1, vec![7, 0]),
+        (5, vec![7, 0]),
+        (5, vec![7, 0, 7, 7, 7, 7]),
+    ] {
+        let count = 2 + eggs;
+        let mut args = vec![
+            "hatch".to_string(),
+            "3000".into(),
+            count.to_string(),
+            eggs.to_string(),
+        ];
+        args.extend(keys.iter().map(|k| k.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.party = (1..=2).map(PartyMonster::from_enemy).collect();
+        g.reserve = (3..=count)
+            .map(|id| {
+                let mut m = PartyMonster::from_enemy(id);
+                m.egg = true;
+                m
+            })
+            .collect();
+        g.set_gold(3000);
+        g.open_breeding(Scene::Farm);
+        for key in &keys {
+            g.breed_pages.clear();
+            g.breed_page = 0;
+            g.handle_key(match key {
+                7 => dwm_port::input::DOWN,
+                _ => 13,
+            });
+        }
+        render::draw(&mut g, platform);
+        let diffs = compare(
+            &rom,
+            platform,
+            0..13,
+            &[0x65..=0x88, 0xa0..=0xa3, 0x40..=0x43, 0x8a..=0x99],
+        );
+        if !diffs.is_empty() {
+            failures.push(format!("hatch {eggs} eggs keys {keys:?}: {diffs:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 fn shrine_menu(platform: &mut Platform) {
     use dwm_port::game::PartyMonster;
     let mut failures = Vec::new();
@@ -281,6 +335,15 @@ fn shrine_menu(platform: &mut Platform) {
         (4, 99999, vec![0, 0, 7, 7]),
         (4, 3000, vec![0, 0, 7, 0]),
         (4, 3000, vec![0, 0, 0]),
+        // Five monsters: the list pages. The first Down after it opens is dropped, Up/Down wrap
+        // within the page and Right/Left (4/5) turn it.
+        (5, 3000, vec![0]),
+        (5, 3000, vec![0, 7, 7, 7]),
+        (5, 3000, vec![0, 7, 7, 7, 7]),
+        (5, 3000, vec![0, 7, 7, 7, 7, 7]),
+        (5, 3000, vec![0, 4]),
+        (5, 3000, vec![0, 4, 4]),
+        (5, 3000, vec![0, 7, 7, 4]),
     ] {
         let mut args = vec![
             "shrine".to_string(),
@@ -291,9 +354,10 @@ fn shrine_menu(platform: &mut Platform) {
         args.extend(keys.iter().map(|k| k.to_string()));
         let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
         let (mut g, _dir) = new_game();
-        g.party = (1..=count).map(PartyMonster::from_enemy).collect();
+        g.party = (1..=count.min(4)).map(PartyMonster::from_enemy).collect();
+        g.reserve = (5..=count).map(PartyMonster::from_enemy).collect();
         // The emulator's fresh records show level 1 and zero stats; match them.
-        for m in &mut g.party {
+        for m in g.party.iter_mut().chain(g.reserve.iter_mut()) {
             m.level = 1;
             m.hp = 0;
             m.mp = 0;
@@ -309,14 +373,22 @@ fn shrine_menu(platform: &mut Platform) {
         }
         g.set_gold(gold);
         g.open_breeding(Scene::Farm);
+        // The emulator drops the first Up/Down after a list opens.
+        let mut fresh = false;
         for key in &keys {
             if !g.story.pages.is_empty() || !g.breed_pages.is_empty() {
                 g.breed_pages.clear();
                 g.breed_page = 0;
             }
+            if fresh && matches!(key, 6 | 7) {
+                fresh = false;
+                continue;
+            }
+            fresh = *key == 0 && g.breed_phase == dwm_port::breeding::phase::MENU;
             g.handle_key(match key {
                 7 => dwm_port::input::DOWN,
                 6 => dwm_port::input::UP,
+                4 => dwm_port::input::RIGHT,
                 _ => 13,
             });
         }
