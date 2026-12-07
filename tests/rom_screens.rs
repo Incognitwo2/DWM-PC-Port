@@ -19,6 +19,12 @@ struct RomScreen {
 }
 
 fn rom_screen(args: &[&str]) -> RomScreen {
+    // `DWM_ROM_CACHE=<dir>` keeps the slow emulator captures between runs while iterating.
+    let cache = std::env::var_os("DWM_ROM_CACHE")
+        .map(|dir| std::path::PathBuf::from(dir).join(args.join("_")));
+    if let Some(text) = cache.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
+        return parse_screen(&text);
+    }
     let out = Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -33,6 +39,14 @@ fn rom_screen(args: &[&str]) -> RomScreen {
         String::from_utf8_lossy(&out.stderr)
     );
     let text = String::from_utf8(out.stdout).unwrap();
+    if let Some(path) = cache {
+        let _ = std::fs::create_dir_all(path.parent().unwrap());
+        let _ = std::fs::write(path, &text);
+    }
+    parse_screen(&text)
+}
+
+fn parse_screen(text: &str) -> RomScreen {
     let lines: Vec<&str> = text.lines().collect();
     RomScreen {
         ink: lines[..144]
@@ -127,6 +141,7 @@ fn menus_match_the_cartridge_screens() {
     arena_registration(&mut platform);
     shop_menu(&mut platform);
     shrine_menu(&mut platform);
+    record_prompt(&mut platform);
     hatch_menu(&mut platform);
 }
 
@@ -397,6 +412,63 @@ fn shrine_menu(platform: &mut Platform) {
             failures.push(format!(
                 "shrine {count} monsters gold {gold} keys {keys:?}: {diffs:?}"
             ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The shrine's "record these parents?" prompt for a male and a female parent.
+fn record_prompt(platform: &mut Platform) {
+    use dwm_port::game::PartyMonster;
+    let mut failures = Vec::new();
+    for keys in [vec![], vec![7]] {
+        let mut args = vec!["record".to_string(), "3000".into(), "4".into()];
+        args.extend(keys.iter().map(|k| k.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.party = [1, 101, 11, 102].map(PartyMonster::from_enemy).to_vec();
+        for (i, m) in g.party.iter_mut().enumerate() {
+            m.level = 12;
+            m.female = i % 2 == 1;
+        }
+        g.set_gold(3000);
+        g.open_breeding(Scene::Farm);
+        let press = |g: &mut dwm_port::game::Game, key: i32| {
+            g.breed_pages.clear();
+            g.breed_page = 0;
+            g.story.pages.clear();
+            g.story.page = 0;
+            g.handle_key(key);
+        };
+        // First parent: row 1 (the female), INFO/OK -> OK; second: the male at row 2.
+        for key in [
+            13,
+            dwm_port::input::DOWN,
+            13,
+            dwm_port::input::DOWN,
+            13,
+            dwm_port::input::DOWN,
+            13,
+            dwm_port::input::DOWN,
+            13,
+        ] {
+            press(&mut g, key);
+            eprintln!("phase {} after {key}", g.breed_phase);
+        }
+        for key in &keys {
+            press(&mut g, if *key == 7 { dwm_port::input::DOWN } else { 13 });
+        }
+        // The prompt shows once the pages have been read.
+        g.breed_page = g.breed_pages.len().saturating_sub(1);
+        render::draw(&mut g, platform);
+        let diffs = compare(
+            &rom,
+            platform,
+            0..13,
+            &[0x61..=0x7a, 0xa4..=0xad, 0x65..=0x7a],
+        );
+        if !diffs.is_empty() {
+            failures.push(format!("record keys {keys:?}: {diffs:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

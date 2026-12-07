@@ -2396,7 +2396,7 @@ impl Canvas<'_> {
         };
         if matches!(
             shown,
-            phase::MENU | phase::PICK_FIRST | phase::PICK_SECOND | phase::PICK_EGG
+            phase::MENU | phase::PICK_FIRST | phase::PICK_SECOND | phase::PICK_EGG | phase::RECORD
         ) {
             self.shrine(g);
             return;
@@ -2523,16 +2523,26 @@ impl Canvas<'_> {
                 self.ui_tile(col * 8, 32, ROM_WINDOW_TILES, tile);
             }
             // Under a notice the list of the phase it returns to stays up.
+            // The record prompt keeps the second parent's list behind it, without a cursor.
+            let record = shown == phase::RECORD;
             let mut view = g.clone();
-            view.breed_phase = shown;
+            view.breed_phase = if record { phase::PICK_SECOND } else { shown };
             let choices = view.breed_choices();
-            let first = g.breed_cursor / 4 * 4;
+            let cursor = if record {
+                choices
+                    .iter()
+                    .position(|&i| Some(i) == g.breed_parent_b)
+                    .unwrap_or(0)
+            } else {
+                g.breed_cursor
+            };
+            let first = cursor / 4 * 4;
             for (row, &i) in choices.iter().enumerate().skip(first).take(4) {
                 let y = 40 + (row - first) as i32 * 16;
                 if let Some(m) = g.roster_get(i) {
                     self.ui_text(16, y, truncate(m.display_name(), 4));
                 }
-                if row == g.breed_cursor {
+                if row == cursor && !record {
                     // `$E9` once the INFO/OK window has the choice.
                     let tile = if g.breed_confirm.is_some() {
                         0x19
@@ -2549,18 +2559,42 @@ impl Canvas<'_> {
                 self.ui_tile(40, 96, ROM_WINDOW_TILES, 0xe7 - 0xd0);
             }
             self.window(72, 64, 11, 5);
-            if let Some(m) = choices.get(g.breed_cursor).and_then(|&i| g.roster_get(i)) {
+            // The record prompt lists both parents (rows 9 and 11); a list, the chosen one.
+            let shown_rows: Vec<usize> = if record {
+                [g.breed_parent_a, g.breed_parent_b]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            } else {
+                choices.get(cursor).copied().into_iter().collect()
+            };
+            for (k, &i) in shown_rows.iter().enumerate() {
+                let y = 72 + k as i32 * 16;
+                let Some(m) = g.roster_get(i) else { continue };
                 if !m.egg {
                     // `$DE`: the "L" tile, then the level from column 11.
-                    self.ui_tile(80, 72, ROM_WINDOW_TILES, 0x0e);
-                    self.window_digits(88, 72, &m.level.to_string());
+                    self.ui_tile(80, y, ROM_WINDOW_TILES, 0x0e);
+                    self.window_digits(88, y, &m.level.to_string());
                 }
                 let sign = match (m.egg, m.female) {
                     (true, _) => "",
                     (false, true) => "♀",
                     (false, false) => "♂",
                 };
-                self.ui_text(104, 72, format!("{}{sign}", truncate(m.display_name(), 4)));
+                self.ui_text(104, y, format!("{}{sign}", truncate(m.display_name(), 4)));
+            }
+            if record && g.breed_page + 1 >= g.breed_pages.len() {
+                // INFO/OK stays at column 13 under the result window (`$0A:$7463`), whose
+                // 19×6 frame (`$748D`) covers the top; YES/NO (`$70C5`) opens at row 8.
+                self.rom_window(0xa, 0x7463, LetterSheet::Farm);
+                self.window(0, 0, 19, 6);
+                if let Some(result) = g.breed_result
+                    && g.caught_species.get(result).copied().unwrap_or(false)
+                {
+                    self.ui_text(32, 16, truncate(species(result).name, 10));
+                }
+                self.rom_window(0xa, 0x70c5, LetterSheet::Farm);
+                self.ui_tile(8, 72 + g.breed_cursor as i32 * 16, ROM_WINDOW_TILES, 0x18);
             }
         }
         if let Some((i, at)) = g.breed_confirm {

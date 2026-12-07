@@ -151,12 +151,54 @@ def shrine(menu, gold, count, presses=(), eggs=0):
     return settled(b, 0x0A, 0x4BC3)
 
 
+def record(gold, count, presses=()):
+    """The shrine's "record these parents?" YES/NO prompt (state `$11`) for a male/female pair.
+
+    Scripted: the press timing of the shrine's states is irregular, so the walk to the prompt
+    is fixed (pick row 1, OK, pick the next row, OK) and `presses` are applied at the prompt.
+    """
+    global TEXT
+    TEXT = True
+    b = battle.setup([1, 101, 11, 102], [1])
+    b.far_stubs = {}
+    b.g.hooks[0x3473] = b._ret
+    m = b.g.mem
+    tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
+    m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
+    m[0xFF40] = 0x93
+    set_gold(m, gold)
+    for i in range(4):
+        m[0xCB0C + 0x95 * i] = 12
+    m[0xCAC1 + 0x0B], m[0xCAC1 + 0x95 + 0x0B] = 0, 1  # male, female
+    m[0xC8EF], m[0xC905] = 6, 0
+
+    def press(bit, wait=120):
+        frame(b, 0x0A, 0x4BC3, BUTTONS[bit])
+        for _ in range(wait):
+            frame(b, 0x0A, 0x4BC3)
+        for _ in range(100):
+            frame(b, 0x0A, 0x4BC3)
+
+    for _ in range(60):
+        frame(b, 0x0A, 0x4BC3)
+    for bit in (0, 0, 0, 7, 7, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 7, 0, 0, 0, 7, 0, 7):
+        press(bit)
+    m[0xCAC0], m[0xC8DD] = 2, 1  # second parent: the male at row 2; cursor on OK
+    for _ in range(8):
+        if m[0xC906] == 17 and not m[0xC825]:
+            break
+        press(0)
+    for bit in presses:
+        press(bit)
+    return settled(b, 0x0A, 0x4BC3)
+
+
 def shop_sell(gold, presses=()):
     return shop(gold, presses, SELL_BAG)
 
 
 # name -> (function, number of leading scenario arguments before the presses)
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3)}
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2)}
 
 
 def main():
