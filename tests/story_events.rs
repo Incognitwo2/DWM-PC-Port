@@ -637,12 +637,16 @@ fn npc_breeding_hands_back_to_the_speaker_facing_terry() {
     assert_eq!(g.scene, Scene::Breeding);
     assert_eq!((g.story.get(0xc902), g.story.get(0xc901)), (1, 1));
     assert_eq!((g.story.get(0xc8f0), g.story.get(0xc8f1)), (0x00, 0x06));
-    // Offer, monster, sure, start, journal: every answer is "yes" on row 0.
+    // Offer, monster (INFO/OK), start, journal: every answer is "yes" on row 0.
     while g.scene == Scene::Breeding {
         while g.breed_page + 1 < g.breed_pages.len() {
             g.breeding_key(true, false, 0);
         }
         g.breed_cursor = 0;
+        if g.breed_confirm.is_some() {
+            // INFO/OK (`$0A:$7463`): Down to OK.
+            g.breeding_key(false, false, 1);
+        }
         g.breeding_key(true, false, 0);
     }
     assert!(g.reserve.last().is_some_and(|m| m.egg));
