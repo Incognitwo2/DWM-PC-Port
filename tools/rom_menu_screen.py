@@ -103,7 +103,14 @@ def shop(gold, presses=(), bag=()):
         b.g.mem[0xCA51 + i] = bag[i] if i < len(bag) else 0xFF
     b.g.mem[0xC8F0], b.g.mem[0xC8F1] = 0x80, 0x06
     run_menu(b, 0, 9, 0x45F3, presses, frames=60)
-    return settled(b, 9, 0x45F3)
+    ink, ids = settled(b, 9, 0x45F3)
+    # The quantity box blinks its edited digit (`$E6`): step on to the phase that shows it.
+    for _ in range(60):
+        if not any('e6' in row.split()[:8] for row in ids[10:13]):
+            break
+        frame(b, 9, 0x45F3)
+        ink, ids = screen(b)
+    return ink, ids
 
 
 def shrine(menu, gold, count, presses=()):

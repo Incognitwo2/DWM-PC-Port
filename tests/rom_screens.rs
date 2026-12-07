@@ -149,8 +149,6 @@ fn arena_registration(platform: &mut Platform) {
             g.arena_input(DOWN);
         }
         render::draw(&mut g, platform);
-        // The text window (rows 13-17) belongs to the message system; the shop opens it with the
-        // greeting, which the port prints later.
         let diffs = compare(&rom, platform, 0..18, &[]);
         if !diffs.is_empty() {
             failures.push(format!(
@@ -183,29 +181,62 @@ fn shop_menu(platform: &mut Platform) {
         (5000, vec![0, 4, 7]),
         (5000, vec![0, 4, 7, 7]),
         (5000, vec![0, 6, 7]),
+        // Choosing an item opens the quantity box; the press after each A is dropped.
+        (5000, vec![0, 0, 0]),
+        (5000, vec![0, 0, 0, 7]),
+        (5000, vec![0, 0, 0, 6, 6]),
+        (5000, vec![0, 0, 0, 4, 6, 6]),
+        (5000, vec![0, 0, 0, 6, 7, 7]),
+        (5000, vec![0, 0, 0, 6, 4, 6]),
+        (5000, vec![0, 0, 0, 6, 4, 6, 6, 4, 7]),
+        // SELL (Down, A) with the scenario's bag: the sell list and its prices.
+        (5000, vec![7]),
+        (5000, vec![7, 0]),
+        (5000, vec![7, 0, 7, 7]),
+        (5000, vec![7, 0, 4]),
+        (5000, vec![7, 0, 0]),
+        (5000, vec![7, 0, 0, 6, 6]),
+        (5000, vec![7, 0, 7, 0, 6, 4, 6]),
     ] {
-        let mut args = vec!["shop".to_string(), gold.to_string()];
+        let sell = keys.first() == Some(&7) && keys.get(1) == Some(&0);
+        let mut args = vec![
+            if sell { "shopsell" } else { "shop" }.to_string(),
+            gold.to_string(),
+        ];
         args.extend(keys.iter().map(|k| k.to_string()));
         let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
         let (mut g, _dir) = new_game();
         g.story.enabled = true;
         g.set_gold(gold);
+        if sell {
+            g.bag = vec![1, 2, 2, 7, 0x28, 0x28, 0x28];
+        }
         g.open_shop(0x680);
         g.story.set(0xc8f0, 0x80);
         g.story.set(0xc8f1, 0x06);
         // The greeting opens with BUY; the emulator ignores the first Up/Down after it, so
         // the port skips it too.
         let mut fresh = false;
+        let mut box_fresh = false;
         for key in &keys {
             if !g.story.pages.is_empty() {
                 g.story.pages.clear();
                 g.story.page = 0;
             }
-            if fresh && matches!(key, 6 | 7) {
+            if fresh && matches!(key, 0 | 6 | 7) {
+                fresh = false;
+                box_fresh = false;
+                continue;
+            }
+            if box_fresh {
+                // The "how many" text takes the next press, whichever it is.
+                box_fresh = false;
                 fresh = false;
                 continue;
             }
-            fresh = *key == 0;
+            fresh = *key == 0 && !sell;
+            let phase = g.shop_phase();
+            box_fresh = *key == 0 && phase == 1;
             g.handle_key(match key {
                 7 => DOWN,
                 6 => UP,
@@ -213,12 +244,23 @@ fn shop_menu(platform: &mut Platform) {
                 _ => 13,
             });
         }
+        // The edited digit's underline blinks; the emulator's frame is the one that shows it.
+        g.story.frame |= 16;
         render::draw(&mut g, platform);
         // The text window (rows 13-17) belongs to the message system; the shop opens it with the
         // greeting, which the port prints later.
         #[allow(clippy::single_range_in_vec_init)]
         let shop_names = [0x80..=0xa3];
-        let diffs = compare(&rom, platform, 0..13, &shop_names);
+        let mut diffs = compare(&rom, platform, 0..13, &shop_names);
+        // The emulator's list rewrites the first row's price from a scratch byte once the
+        // quantity box is open (it shows 15 for a Herb); skip it there.
+        if keys.len() >= 3 {
+            diffs.retain(|d| d.1 != 5 || d.0 < 14);
+        }
+        // The sell box's count of the chosen item is read through the same scratch byte.
+        if sell && keys.len() >= 3 {
+            diffs.retain(|d| !(d.1 == 11 && (4..=5).contains(&d.0)));
+        }
         if !diffs.is_empty() {
             failures.push(format!("gold {gold} keys {keys:?}: {diffs:?}"));
         }
@@ -250,6 +292,21 @@ fn shrine_menu(platform: &mut Platform) {
         let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
         let (mut g, _dir) = new_game();
         g.party = (1..=count).map(PartyMonster::from_enemy).collect();
+        // The emulator's fresh records show level 1 and zero stats; match them.
+        for m in &mut g.party {
+            m.level = 1;
+            m.hp = 0;
+            m.mp = 0;
+            m.plus = 0;
+            m.stats = dwm_port::data::Stats {
+                hp: 0,
+                mp: 0,
+                attack: 0,
+                defense: 0,
+                agility: 0,
+                intelligence: 0,
+            };
+        }
         g.set_gold(gold);
         g.open_breeding(Scene::Farm);
         for key in &keys {

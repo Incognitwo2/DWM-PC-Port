@@ -370,7 +370,9 @@ impl Canvas<'_> {
                 format!("{:>5}G", g.shop_unit_price(id)),
             );
             if first + row == g.shop_cursor() {
-                self.menu_text(16, y, LetterSheet::Shop, ">");
+                // `$E9` once the quantity box has the choice.
+                let mark = if g.shop_phase() >= 2 { "»" } else { ">" };
+                self.menu_text(16, y, LetterSheet::Shop, mark);
             }
         }
         // `$43C0`: with more than one page, the bottom border shows the page digit and `$E7`.
@@ -389,6 +391,16 @@ impl Canvas<'_> {
             self.rom_window(9, if selling { 0x7044 } else { 0x7033 }, LetterSheet::Shop);
             let quantity = g.shop_quantity();
             self.menu_text(8, 88, LetterSheet::Shop, format!("{:02}", quantity));
+            if g.story.frame & 16 == 0 {
+                // `$E6` replaces the edited digit while it blinks (`$456D`).
+                self.fill(8 + g.shop_digit() as i32 * 8, 88, 8, 8, self.ui_color(1));
+                self.ui_tile(
+                    8 + g.shop_digit() as i32 * 8,
+                    88,
+                    ROM_WINDOW_TILES,
+                    0xe6 - 0xd0,
+                );
+            }
             if selling {
                 self.menu_text(
                     32,
@@ -396,9 +408,6 @@ impl Canvas<'_> {
                     LetterSheet::Shop,
                     format!("{:02}", g.shop_max_quantity()),
                 );
-            }
-            if g.story.frame & 16 == 0 {
-                self.ui_text(8 + g.shop_digit() as i32 * 8, 94, "_");
             }
         }
     }
