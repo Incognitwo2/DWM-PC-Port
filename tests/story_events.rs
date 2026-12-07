@@ -695,7 +695,12 @@ fn shrine_pick(g: &mut Game, index: usize) {
     }
     for _ in 0..64 {
         if g.breed_cursor == index {
-            return g.breeding_key(true, false, 0);
+            g.breeding_key(true, false, 0);
+            if g.breed_confirm.is_some() {
+                g.breeding_key(false, false, 1);
+                g.breeding_key(true, false, 0);
+            }
+            return;
         }
         g.breeding_key(false, false, 1);
     }

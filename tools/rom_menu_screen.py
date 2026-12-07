@@ -92,10 +92,15 @@ def arena(cleared, gold, presses=()):
     return settled(b, 9, 0x5B64)
 
 
-def shop(gold, presses=()):
-    """The shop's BUY/SELL/EXIT window (`$09:$45F3`, menu 0)."""
+SELL_BAG = (1, 2, 2, 7, 0x28, 0x28, 0x28)
+
+
+def shop(gold, presses=(), bag=()):
+    """The shop's BUY/SELL/EXIT window (`$09:$45F3`, menu 0); `bag` fills `CA51`."""
     b = boot()
     set_gold(b.g.mem, gold)
+    for i in range(20):
+        b.g.mem[0xCA51 + i] = bag[i] if i < len(bag) else 0xFF
     b.g.mem[0xC8F0], b.g.mem[0xC8F1] = 0x80, 0x06
     run_menu(b, 0, 9, 0x45F3, presses, frames=60)
     return settled(b, 9, 0x45F3)
@@ -113,8 +118,12 @@ def shrine(menu, gold, count, presses=()):
     return settled(b, 0x0A, 0x4BC3)
 
 
+def shop_sell(gold, presses=()):
+    return shop(gold, presses, SELL_BAG)
+
+
 # name -> (function, number of leading scenario arguments before the presses)
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shrine': (shrine, 3)}
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3)}
 
 
 def main():

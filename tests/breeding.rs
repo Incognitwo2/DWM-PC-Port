@@ -26,6 +26,14 @@ fn pick(g: &mut Game, index: usize) {
         g.breeding_key(false, false, 1);
     }
     g.breeding_key(true, false, 0);
+    ok(g);
+}
+/// A chosen parent asks INFO or OK (`$0A:$7463`): Down, then A.
+fn ok(g: &mut Game) {
+    if g.breed_confirm.is_some() {
+        g.breeding_key(false, false, 1);
+        g.breeding_key(true, false, 0);
+    }
 }
 fn answer(g: &mut Game, yes: bool) {
     pick(g, usize::from(!yes));

@@ -56,7 +56,7 @@ fn compare(
     rom: &RomScreen,
     platform: &mut Platform,
     rows: std::ops::Range<usize>,
-    names: bool,
+    names: &[std::ops::RangeInclusive<u8>],
 ) -> Vec<(usize, usize, usize)> {
     let c = ROM_UI_COLORS[palette_index(0xd2, 3)];
     let pixels = platform.pixels().unwrap();
@@ -74,9 +74,7 @@ fn compare(
             // a shop list's item names, which the emulator harness cannot type (the port draws
             // both in the dialogue font).
             let tile = rom.tiles[row][column];
-            if tile == 0
-                || (0xb0..=0xd3).contains(&tile)
-                || (names && (0x80..=0xa3).contains(&tile))
+            if tile == 0 || (0xb0..=0xd3).contains(&tile) || names.iter().any(|r| r.contains(&tile))
             {
                 continue;
             }
@@ -128,6 +126,7 @@ fn menus_match_the_cartridge_screens() {
     let mut platform = Platform::new().unwrap();
     arena_registration(&mut platform);
     shop_menu(&mut platform);
+    shrine_menu(&mut platform);
 }
 
 fn arena_registration(platform: &mut Platform) {
@@ -152,7 +151,7 @@ fn arena_registration(platform: &mut Platform) {
         render::draw(&mut g, platform);
         // The text window (rows 13-17) belongs to the message system; the shop opens it with the
         // greeting, which the port prints later.
-        let diffs = compare(&rom, platform, 0..18, false);
+        let diffs = compare(&rom, platform, 0..18, &[]);
         if !diffs.is_empty() {
             failures.push(format!(
                 "cleared {cleared} gold {gold} downs {downs}: {diffs:?}"
@@ -217,9 +216,80 @@ fn shop_menu(platform: &mut Platform) {
         render::draw(&mut g, platform);
         // The text window (rows 13-17) belongs to the message system; the shop opens it with the
         // greeting, which the port prints later.
-        let diffs = compare(&rom, platform, 0..13, true);
+        #[allow(clippy::single_range_in_vec_init)]
+        let shop_names = [0x80..=0xa3];
+        let diffs = compare(&rom, platform, 0..13, &shop_names);
         if !diffs.is_empty() {
             failures.push(format!("gold {gold} keys {keys:?}: {diffs:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn shrine_menu(platform: &mut Platform) {
+    use dwm_port::game::PartyMonster;
+    let mut failures = Vec::new();
+    // Monsters, gold, and joypad presses (0 = A, 7 = Down, 6 = Up).
+    for (count, gold, keys) in [
+        (3usize, 3000u32, vec![]),
+        (3, 3000, vec![7]),
+        (3, 3000, vec![0]),
+        (4, 3000, vec![0, 0]),
+        (4, 3000, vec![0, 0, 7]),
+        (4, 99999, vec![0, 0, 7, 7]),
+        (4, 3000, vec![0, 0, 7, 0]),
+        (4, 3000, vec![0, 0, 0]),
+    ] {
+        let mut args = vec![
+            "shrine".to_string(),
+            "6".into(),
+            gold.to_string(),
+            count.to_string(),
+        ];
+        args.extend(keys.iter().map(|k| k.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.party = (1..=count).map(PartyMonster::from_enemy).collect();
+        g.set_gold(gold);
+        g.open_breeding(Scene::Farm);
+        for key in &keys {
+            if !g.story.pages.is_empty() || !g.breed_pages.is_empty() {
+                g.breed_pages.clear();
+                g.breed_page = 0;
+            }
+            g.handle_key(match key {
+                7 => dwm_port::input::DOWN,
+                6 => dwm_port::input::UP,
+                _ => 13,
+            });
+        }
+        render::draw(&mut g, platform);
+        let mut diffs = compare(
+            &rom,
+            platform,
+            0..13,
+            &[
+                0x61..=0x7a,
+                0x40..=0x43,
+                0x8a..=0x99,
+                0x30..=0x3f,
+                0x80..=0x84,
+            ],
+        );
+        // The emulator's info window shows level 0 and the level's tile column blank once
+        // INFO/OK was opened (a stale buffer), which the port does not reproduce.
+        if keys.len() >= 2 {
+            diffs.retain(|d| (d.0, d.1) != (11, 9) && (d.0, d.1) != (10, 9));
+        }
+        // The harness's records have zero stats and level on the INFO page; the port shows the
+        // species' values, so its digit columns are skipped.
+        if keys == [0, 0, 0] {
+            diffs.retain(|d| d.0 < 17);
+        }
+        if !diffs.is_empty() {
+            failures.push(format!(
+                "shrine {count} monsters gold {gold} keys {keys:?}: {diffs:?}"
+            ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

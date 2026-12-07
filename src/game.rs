@@ -716,6 +716,10 @@ pub struct Game {
     pub target_choice: usize,
     pub breed_phase: usize,
     pub breed_cursor: usize,
+    /// `$0A:$7463`: the INFO/OK window over a chosen parent, as (roster index, cursor).
+    pub breed_confirm: Option<(usize, usize)>,
+    /// The INFO page of that monster is up.
+    pub breed_info: bool,
     pub breed_parent_a: Option<usize>,
     pub breed_parent_b: Option<usize>,
     pub breed_result: Option<usize>,
@@ -856,6 +860,8 @@ impl Default for Game {
             target_choice: 0,
             breed_phase: 0,
             breed_cursor: 0,
+            breed_confirm: None,
+            breed_info: false,
             breed_parent_a: None,
             breed_parent_b: None,
             breed_result: None,

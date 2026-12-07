@@ -574,6 +574,8 @@ impl Game {
         self.breed_phase = phase;
         self.breed_cursor = 0;
         self.breed_page = 0;
+        self.breed_confirm = None;
+        self.breed_info = false;
         self.breed_pages = rom_line(text, subjects);
     }
     /// A message that returns to `next` once read.
@@ -613,6 +615,24 @@ impl Game {
         if self.breed_page + 1 < self.breed_pages.len() {
             if confirm || cancel {
                 self.breed_page += 1;
+            }
+            return;
+        }
+        if let Some((i, at)) = self.breed_confirm {
+            // `$0A:$7463`: INFO shows the monster's page, OK chooses it, B goes back.
+            if self.breed_info {
+                if confirm || cancel {
+                    self.breed_info = false;
+                }
+            } else if step != 0 {
+                self.breed_confirm = Some((i, at ^ 1));
+            } else if cancel {
+                self.breed_confirm = None;
+            } else if confirm && at == 0 {
+                self.breed_info = true;
+            } else if confirm {
+                self.breed_confirm = None;
+                self.choose_parent(i);
             }
             return;
         }
@@ -673,7 +693,7 @@ impl Game {
             },
             PICK_FIRST | PICK_SECOND if confirm => {
                 if let Some(&i) = choices.get(self.breed_cursor) {
-                    self.choose_parent(i);
+                    self.breed_confirm = Some((i, 0));
                 }
             }
             PICK_EGG if confirm => {

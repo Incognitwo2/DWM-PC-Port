@@ -2379,8 +2379,14 @@ impl Canvas<'_> {
     }
     fn breeding(&mut self, g: &Game) {
         use crate::breeding::{MENU_ITEMS, phase};
+        // A notice (too low a level, no egg) leaves the shrine's screen up under its text.
+        let shown = if g.breed_phase == phase::NOTICE {
+            g.breed_next
+        } else {
+            g.breed_phase
+        };
         if matches!(
-            g.breed_phase,
+            shown,
             phase::MENU | phase::PICK_FIRST | phase::PICK_SECOND | phase::PICK_EGG
         ) {
             self.shrine(g);
@@ -2471,6 +2477,11 @@ impl Canvas<'_> {
     /// `tools/sm83.py`; the info window's second row stayed blank there.
     fn shrine(&mut self, g: &Game) {
         use crate::breeding::{MENU_ITEMS, phase};
+        let shown = if g.breed_phase == phase::NOTICE {
+            g.breed_next
+        } else {
+            g.breed_phase
+        };
         let mut backdrop = g.clone();
         backdrop.scene = Scene::Farm;
         self.map(&backdrop);
@@ -2480,12 +2491,12 @@ impl Canvas<'_> {
         }
         self.rom_window(9, 0x6f1f, LetterSheet::Shop);
         self.menu_text(112, 8, LetterSheet::Shop, format!("{:>5}", g.gold()));
-        if g.breed_phase == phase::MENU {
+        if shown == phase::MENU {
             if g.breed_page + 1 >= g.breed_pages.len() {
                 self.ui_tile(8, 8 + g.breed_cursor as i32 * 16, ROM_WINDOW_TILES, 0x18);
             }
         } else {
-            let item = usize::from(g.breed_phase == phase::PICK_EGG);
+            let item = usize::from(shown == phase::PICK_EGG);
             self.ui_tile(8, 8 + item as i32 * 16, ROM_WINDOW_TILES, 0x19);
             self.window(0, 16, 7, 11);
             self.ui_text(16, 24, "WHO");
@@ -2498,7 +2509,10 @@ impl Canvas<'_> {
                 };
                 self.ui_tile(col * 8, 32, ROM_WINDOW_TILES, tile);
             }
-            let choices = g.breed_choices();
+            // Under a notice the list of the phase it returns to stays up.
+            let mut view = g.clone();
+            view.breed_phase = shown;
+            let choices = view.breed_choices();
             let first = g.breed_cursor / 4 * 4;
             for (row, &i) in choices.iter().enumerate().skip(first).take(4) {
                 let y = 40 + (row - first) as i32 * 16;
@@ -2506,7 +2520,13 @@ impl Canvas<'_> {
                     self.ui_text(16, y, truncate(m.display_name(), 4));
                 }
                 if row == g.breed_cursor {
-                    self.ui_tile(8, y, ROM_WINDOW_TILES, 0x18);
+                    // `$E9` once the INFO/OK window has the choice.
+                    let tile = if g.breed_confirm.is_some() {
+                        0x19
+                    } else {
+                        0x18
+                    };
+                    self.ui_tile(8, y, ROM_WINDOW_TILES, tile);
                 }
             }
             self.window(72, 64, 11, 5);
@@ -2514,7 +2534,7 @@ impl Canvas<'_> {
                 if !m.egg {
                     // `$DE`: the "L" tile, then the level from column 11.
                     self.ui_tile(80, 72, ROM_WINDOW_TILES, 0x0e);
-                    self.ui_text(88, 72, m.level.to_string());
+                    self.window_digits(88, 72, &m.level.to_string());
                 }
                 let sign = match (m.egg, m.female) {
                     (true, _) => "",
@@ -2523,6 +2543,23 @@ impl Canvas<'_> {
                 };
                 self.ui_text(104, 72, format!("{}{sign}", truncate(m.display_name(), 4)));
             }
+        }
+        if let Some((i, at)) = g.breed_confirm {
+            if g.breed_info {
+                if let Some(m) = g.roster_get(i) {
+                    self.fill(0, 0, 160, 144, PAPER);
+                    if m.egg {
+                        self.window(56, 0, 13, 5);
+                        self.ui_text(64, 8, "EGG");
+                    } else {
+                        self.info_page(m);
+                    }
+                }
+                return;
+            }
+            // `$0A:$7463` (column 13, row 0): INFO and OK, cursor `$E8` in column 14.
+            self.rom_window(0xa, 0x7463, LetterSheet::Farm);
+            self.ui_tile(112, 8 + at as i32 * 16, ROM_WINDOW_TILES, 0x18);
         }
         self.window(0, 104, 20, 5);
         if let Some(page) = g.breed_pages.get(g.breed_page) {
