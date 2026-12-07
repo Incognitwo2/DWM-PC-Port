@@ -317,7 +317,6 @@ fn npc_breeding_lays_an_egg_with_their_monster() {
     g.party[0].level = 20;
     let own = g.party[0].clone();
     pick(&mut g, 0);
-    answer(&mut g, true); // this monster
     answer(&mut g, true); // start the ceremony
     answer(&mut g, false); // the journal answer does not stop it
     // `$608` here; `$609` waits for event `$44` back on the field.

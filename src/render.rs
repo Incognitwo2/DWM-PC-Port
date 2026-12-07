@@ -2643,20 +2643,34 @@ impl Canvas<'_> {
         let mut backdrop = g.clone();
         backdrop.scene = Scene::Farm;
         self.map(&backdrop);
-        let list = shown == phase::NPC_PICK;
+        // "Start the ceremony?" (`$0A:$4925`) opens the YES/NO window over the list and
+        // INFO/OK that chose the monster, which stay up (INFO/OK's cursor on OK, dimmed).
+        let stale = shown == phase::NPC_START;
+        let list = shown == phase::NPC_PICK || stale;
         if g.breed_question() || list {
             self.rom_window_at(0xa, 0x70c5, LetterSheet::Farm, Some((14, 8)));
-            let row = if list { 0 } else { g.breed_cursor };
-            let tile = if list { 0x19 } else { 0x18 };
+            let (row, tile) = if stale || !list {
+                (g.breed_cursor, 0x18)
+            } else {
+                (0, 0x19)
+            };
             self.ui_tile(120, 72 + row as i32 * 16, ROM_WINDOW_TILES, tile);
         }
         if list {
             let mut view = g.clone();
-            view.breed_phase = shown;
+            view.breed_phase = phase::NPC_PICK;
             let choices = view.breed_choices();
-            let first = g.breed_cursor / 4 * 4;
+            let cursor = if stale {
+                choices
+                    .iter()
+                    .position(|&i| Some(i) == g.breed_parent_a)
+                    .unwrap_or(0)
+            } else {
+                g.breed_cursor
+            };
+            let first = cursor / 4 * 4;
             self.window(0, 80, 11, 3);
-            if let Some(m) = choices.get(g.breed_cursor).and_then(|&i| g.roster_get(i)) {
+            if let Some(m) = choices.get(cursor).and_then(|&i| g.roster_get(i)) {
                 self.ui_tile(8, 88, ROM_WINDOW_TILES, 0x0e);
                 self.window_digits(16, 88, &m.level.to_string());
                 let sign = if m.female { "♀" } else { "♂" };
@@ -2677,9 +2691,25 @@ impl Canvas<'_> {
                 if let Some(m) = g.roster_get(i) {
                     self.ui_text(16, y, truncate(m.display_name(), 4));
                 }
-                if row == g.breed_cursor {
-                    self.ui_tile(8, y, ROM_WINDOW_TILES, 0x18);
+                if row == cursor {
+                    // `$E9` once INFO/OK has the choice.
+                    let dim = g.breed_confirm.is_some() || stale;
+                    self.ui_tile(8, y, ROM_WINDOW_TILES, if dim { 0x19 } else { 0x18 });
                 }
+            }
+            if stale {
+                self.rom_window(0xa, 0x7463, LetterSheet::Farm);
+                self.ui_tile(112, 24, ROM_WINDOW_TILES, 0x19);
+            } else if let Some((i, at)) = g.breed_confirm {
+                if g.breed_info {
+                    if let Some(m) = g.roster_get(i) {
+                        self.fill(0, 0, 160, 144, PAPER);
+                        self.info_page(m);
+                    }
+                    return;
+                }
+                self.rom_window(0xa, 0x7463, LetterSheet::Farm);
+                self.ui_tile(112, 8 + at as i32 * 16, ROM_WINDOW_TILES, 0x18);
             }
         }
         self.shrine_text(g);

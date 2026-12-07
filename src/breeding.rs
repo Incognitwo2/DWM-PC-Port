@@ -636,7 +636,11 @@ impl Game {
                 self.breed_info = true;
             } else if confirm {
                 self.breed_confirm = None;
-                self.choose_parent(i);
+                if self.breed_phase == phase::NPC_PICK {
+                    self.npc_choose(i);
+                } else {
+                    self.choose_parent(i);
+                }
             }
             return;
         }
@@ -1044,6 +1048,20 @@ impl Game {
         self.story.set(0xd951, 4);
         self.queue_rom_warp(8, 0x48 / 16, 0x48 / 16, 0);
     }
+    /// OK on the NPC list's INFO/OK window (`$0A:$48CF`): level 10+, not the last party
+    /// member, then "sure?".
+    fn npc_choose(&mut self, i: usize) {
+        use phase::*;
+        // `$48CF`: level 10+; `$48EA`: not the last party member.
+        if self.roster_get(i).map_or(0, |m| m.level) < BREED_MIN_LEVEL {
+            return self.breed_notice(NPC_PICK, self.breed_base + 3, &[]);
+        }
+        if i < self.party.len() && self.party.len() == 1 {
+            return self.breed_notice(NPC_PICK, self.breed_base + 4, &[]);
+        }
+        self.breed_parent_a = Some(i);
+        self.npc_say(NPC_START, 6);
+    }
     fn npc_breeding_key(
         &mut self,
         confirm: bool,
@@ -1057,22 +1075,14 @@ impl Game {
             NPC_OFFER if yes => self.npc_say(NPC_PICK, 2),
             NPC_OFFER | NPC_START if no => self.npc_close(),
             NPC_PICK if cancel => self.npc_close(),
+            // `$0A:$482B`: text 5 under the shrine lists' INFO/OK window (`$7463`), whose OK
+            // runs the checks and goes on to text 6.
             NPC_PICK if confirm => {
-                let Some(&i) = choices.get(self.breed_cursor) else {
-                    return;
-                };
-                // `$48CF`: level 10+; `$48EA`: not the last party member.
-                if self.roster_get(i).map_or(0, |m| m.level) < BREED_MIN_LEVEL {
-                    return self.breed_notice(NPC_PICK, self.breed_base + 3, &[]);
+                if let Some(&i) = choices.get(self.breed_cursor) {
+                    self.npc_say(NPC_PICK, 5);
+                    self.breed_confirm = Some((i, 0));
                 }
-                if i < self.party.len() && self.party.len() == 1 {
-                    return self.breed_notice(NPC_PICK, self.breed_base + 4, &[]);
-                }
-                self.breed_parent_a = Some(i);
-                self.npc_say(NPC_SURE, 5);
             }
-            NPC_SURE if yes => self.npc_say(NPC_START, 6),
-            NPC_SURE if no => self.npc_say(NPC_PICK, 2),
             NPC_START if yes => self.npc_say(NPC_RECORD, 7),
             // The journal answer only decides whether the result is
             // recorded; the ceremony goes ahead either way.

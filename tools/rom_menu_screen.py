@@ -214,24 +214,42 @@ def npc(gold, count, presses=()):
     m[0xC8EF], m[0xC905] = 5, 0
 
     def run(bit=None, wait=100):
-        frame(b, 0x0A, 0x442D, BUTTONS[bit] if bit is not None else 0)
+        # A is seen once held for two frames; a direction held that long moves twice.
+        for _ in range(2 if bit in (None, 0) else 1):
+            frame(b, 0x0A, 0x442D, BUTTONS[bit] if bit is not None else 0)
         for _ in range(wait):
             frame(b, 0x0A, 0x442D)
 
     def listed():
-        return screen(b)[1][1].split()[1:4] == ['9b', '94', '9c']
+        return screen(b)[1][1].split()[2:5] == ['9b', '94', '9c']
+
+    def advance():
+        # A until the state machine moved on and its text is typed (pages need dismissing).
+        before = (m[0xC905], m[0xC906])
+        for _ in range(12):
+            run(0)
+            if (m[0xC905], m[0xC906]) != before and not m[0xC825]:
+                return
 
     run(None, 160)
     rest = list(presses)
     if rest and rest[0] == 0:
-        # YES: press A until the list is up (the text pages need dismissing).
-        for _ in range(10):
+        # YES: A until the list is up.
+        for _ in range(12):
             if listed():
                 break
             run(0)
         rest = rest[1:]
     for bit in rest:
-        run(bit)
+        if bit == 0:
+            advance()
+            continue
+        # The first Up/Down after a window opens is dropped: repeat until something moved.
+        before = bytes(m[0xC8DA:0xC8E3])
+        for _ in range(3):
+            run(bit)
+            if bytes(m[0xC8DA:0xC8E3]) != before:
+                break
     return settled(b, 0x0A, 0x442D)
 
 

@@ -479,7 +479,17 @@ fn record_prompt(platform: &mut Platform) {
 fn npc_breeding(platform: &mut Platform) {
     use dwm_port::game::PartyMonster;
     let mut failures = Vec::new();
-    for keys in [vec![], vec![7], vec![0], vec![0, 7], vec![0, 7, 7]] {
+    for keys in [
+        vec![],
+        vec![7],
+        vec![0],
+        vec![0, 7],
+        vec![0, 7, 7],
+        vec![0, 0],
+        vec![0, 0, 7],
+        vec![0, 0, 0],
+        vec![0, 7, 0, 7, 0],
+    ] {
         let mut args = vec!["npc".to_string(), "3000".into(), "4".into()];
         args.extend(keys.iter().map(|k| k.to_string()));
         let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
@@ -502,7 +512,16 @@ fn npc_breeding(platform: &mut Platform) {
         }
         g.breed_page = g.breed_pages.len().saturating_sub(1);
         render::draw(&mut g, platform);
-        let diffs = compare(&rom, platform, 0..13, &[0x78..=0x7c, 0x80..=0x8f]);
+        let mut diffs = compare(
+            &rom,
+            platform,
+            0..13,
+            &[0x78..=0x7c, 0x80..=0x8f, 0x30..=0x3f],
+        );
+        // The harness's records show zero stats on the INFO page (as for the shrine).
+        if keys == [0, 0, 0] {
+            diffs.retain(|d| d.0 < 17);
+        }
         if !diffs.is_empty() {
             failures.push(format!("npc keys {keys:?}: {diffs:?}"));
         }
