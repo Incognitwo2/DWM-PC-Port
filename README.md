@@ -76,18 +76,6 @@ To launch the game outside the UCRT64 shell, add `C:\msys64\ucrt64\bin` to
 directory. `--frames N` exits after drawing N frames, and `--frames 0` validates
 the arguments without starting SDL.
 
-## Controls
-
-- **Arrows / WASD**: Move, navigate battle commands/skills/menus, or pick targets.
-- **Enter / Space / Z**: Confirm/interact; open field menu when nothing is nearby; skip intro/title screens.
-- **Tab / C / Escape**: Open field menu (`INFO` / `SKIL` / `ITEM` / `OPTN`). **Escape / X** backs out of menus. **Escape** quits from the title screen when no dialog is open.
-- **P / I / M / H**: Open party (`P`), 20-slot bag (`I`, `D` discards), dungeon floor overview (`M`), or active monster recovery skills (`H`).
-- **R / B (legacy/sandbox farm)**: Farm storage list (`R`) and breeding shrine menu (`B`).
-- **Naming screen**: Arrows/WASD move over letters, Enter/Z adds one, Escape/X/Backspace deletes, Tab jumps to `END`; `END` asks `YES/NO`.
-- **Battle grid**: `FIGHT` (all act on tactic), `PLAN` (`CHARGE`/`MIXED`/`CAUTIOUS`/`COMMAND` -> `ATK`/`SKIL`/`DEF`), `ITEM` (hero item turn), `RUN` (`Give up?` in arena).
-- **F11**: Toggle integer-scaled fullscreen.
-- **Game controllers**: D-pad/left stick move, A (bottom) confirms, B (right) backs out, Start opens field menu, Select opens floor overview, L/R shoulders open party/bag.
-
 ## Repository Overview
 
 - `src/`: Rust runtime (`dwm_port` library, `main.rs`, and `bin/combat_probe.rs` / `bin/breeding_probe.rs`).
@@ -102,8 +90,3 @@ the arguments without starting SDL.
 - [docs/SYSTEMS.md](docs/SYSTEMS.md) — Detailed prose on gameplay systems, save formats, ROM research commands, and verification.
 - [docs/ROM_RESEARCH.md](docs/ROM_RESEARCH.md) — Topic index into `docs/research/*.md` (ROM bank addresses and formulas).
 - [docs/STORY_PARITY.md](docs/STORY_PARITY.md) — Event opcode parity (`$00`–`$65`), chronology, softlock checks, and frame timing.
-- [docs/RUST_MIGRATION.md](docs/RUST_MIGRATION.md) — Native FFI boundary, save compatibility, and migration notes.
-
-## ROM & Data Safety
-
-Keep `Dragon_Warrior_Monsters.gbc`, extracted copyrighted assets, `data/*.json`, and personal saves (`*.sav`, `*.ss*`, `dwm-save.dat`) out of public commits.
