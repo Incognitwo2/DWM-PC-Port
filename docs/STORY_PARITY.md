@@ -39,7 +39,7 @@ all jump targets (including those of the branch ops listed here).
 | `$10`/`$11` | `$5A6F`/`$5AC5` | walk actor to X / Y | **verified** (translation): the delta is the pixel target minus `FF92`/`FF95` or record +$18/+$1A, run by the waited mover `$41E0` like `$0A`/`$0B` |
 | `$12`/`$13`/`$2F` | `$5B1B`/`$5B49`/`$623A` | store byte / word, increment byte | verified (translation) |
 | `$14`/`$15` | `$5B79`/`$5B8F` | jump / jump if byte equals | verified (translation): `$15` reads live game state through `Game::event_ram` for the party count `CA8D` and Terry's pixel position `FF92`/`FF95` |
-| `$16` | `$5BD4` | refresh party sprites and BG (`$2518`, `$25F1`) | approximated (no-op; the port redraws every frame) |
+| `$16` | `$5BD4` | refresh party sprites and BG (`$2518`, `$25F1`) | **verified** (no-op; `tests/test_story_op16.py` runs `$04:$5BD4` from the ROM: it writes only the shadow OAM `$C1C0`-`$C1FF`, the `$9A00` party strip and the scratch byte `$FFD5`, no game state, and the port redraws both every frame) |
 | `$17` | `$5BDB` | bedroom: swap two VRAM tile rows | **verified** (translation): only in map `$2F` on screen (`C925`) 4 or 5, it swaps tiles `$36/$37`↔`$38/$39` and `$60/$61`↔`$62/$63` (the wardrobe door); the port shows the pre-swapped pictures while `FFF0` is set. Each GreatLog use opens and closes the wardrobe within one cutscene |
 | `$18` | `$5C14` | join enemy `arg` to the roster/party | **verified** (oracle; unused by GreatLog scripts) |
 | `$19` | `$5C6D` | wait for queued moves | verified |
