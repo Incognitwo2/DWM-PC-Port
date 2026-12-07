@@ -62,7 +62,15 @@ fn main() {
                 || dwm_port::bank06_routines::dispatch(&name, &mut h)
                 || dwm_port::bank15_routines::dispatch(&name, &mut h)
                 || dwm_port::bank55_routines::dispatch(&name, &mut h)
-                || dwm_port::bank5f_routines::dispatch(&name, &mut h),
+                || dwm_port::bank5f_routines::dispatch(&name, &mut h)
+                || dwm_port::bank59_routines::dispatch(&name, &mut h)
+                || dwm_port::bank18_routines::dispatch(&name, &mut h)
+                || dwm_port::bank56_routines::dispatch(&name, &mut h)
+                || dwm_port::bank54_routines::dispatch(&name, &mut h)
+                || dwm_port::bank0b_routines::dispatch(&name, &mut h)
+                || dwm_port::bank17_routines::dispatch(&name, &mut h)
+                || dwm_port::bank13_routines::dispatch(&name, &mut h)
+                || dwm_port::bank19_routines::dispatch(&name, &mut h),
             "unknown routine {name}"
         );
         let mut s = format!(

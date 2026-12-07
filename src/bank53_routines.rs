@@ -6,7 +6,12 @@
 //! go to the native ports in `home_routines`, or are logged as outside calls when none
 //! exists. `tests/test_rom_bank53.py` runs each routine against the ROM bytes.
 
-#![allow(clippy::self_assignment, clippy::almost_swapped, clippy::vec_init_then_push, dead_code)]
+#![allow(
+    clippy::self_assignment,
+    clippy::almost_swapped,
+    clippy::vec_init_then_push,
+    dead_code
+)]
 
 use crate::home_cpu::Home;
 use crate::home_routines::dispatch as home_dispatch;

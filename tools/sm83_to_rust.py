@@ -40,6 +40,11 @@ PAIR_SET = {"bc": "h.set_bc", "de": "h.set_de", "hl": "h.set_hl"}
 
 
 NO_NATIVE = {0x1577, 0x1589, 0x1627}
+# `jp hl` addresses whose targets come from a table elsewhere (--jphl-table)
+JPHL: dict[int, list[int]] = {}
+# home routines recorded as outside calls even though a native port exists (--force-out): a
+# callee native that logs them makes the oracle stub them on the ROM side for the whole run
+HOME_OUT: set[int] = set()
 
 
 def inbank(target: int) -> bool:
@@ -132,7 +137,7 @@ class Translator:
                 if op in ("ret", "reti") and text in ("ret", "reti"):
                     break
                 if text == "jp hl":
-                    table = self.rst00_table(nxt, {})
+                    table = JPHL.get(a) or self.rst00_table(nxt, {})
                     if not table:
                         raise Unsupported(f"jp hl without a table at {a:04X}")
                     self.jphl[a] = table
@@ -304,7 +309,7 @@ class Translator:
     def native_call(self, target: int, outside: set[int]) -> str:
         if inbank(target):
             return f"b{self.bank:02x}_{target:04x}(h);"
-        if target in self.home_native:
+        if target in self.home_native and target not in HOME_OUT:
             return f'dispatch("{self.home_native[target]}", h);'
         outside.add(target)
         return f"h.call_out(0x{target:04X});"
@@ -580,9 +585,16 @@ def main() -> int:
                         help="JSON list of {addr, size, doc, ported} for the bank")
     parser.add_argument("--outside", type=lambda v: int(v, 0), action="append", default=[],
                         help="home-bank routine to record as an outside call instead of running natively")
+    parser.add_argument("--jphl-table", type=Path,
+                        help="JSON {jp_hl_address: [target, ..]} for dispatchers fed from a table elsewhere")
+    parser.add_argument("--force-out", type=lambda v: int(v, 0), action="append", default=[],
+                        help="home routine to record as an outside call even where a native port exists "
+                             "(for units whose callees make the oracle stub it)")
     parser.add_argument("--table-len", type=Path, help="JSON {addr_of_table: count}")
     args = parser.parse_args()
     rom = args.rom.read_bytes()
+    if args.jphl_table:
+        JPHL.update({int(k, 16): v for k, v in json.loads(args.jphl_table.read_text()).items()})
     funcs = json.loads(args.functions.read_text())
     table_len = {int(k, 16): v for k, v in json.loads(args.table_len.read_text()).items()} \
         if args.table_len else {}
@@ -595,7 +607,7 @@ def main() -> int:
             continue
         if not sp["ignore"] and not sp["halt"] and not sp["frame"] and sp["bank"] == 1:
             home_native.setdefault(sp["entry"], sp["native"])
-    # specs of the older per-function ports are not dispatchable; skip them
+    HOME_OUT.update(args.force_out)
 
     entries = {f["addr"] for f in funcs}
     docs = {f["addr"]: f.get("doc", "") for f in funcs}
