@@ -182,20 +182,23 @@ fn shop_menu(platform: &mut Platform) {
         (5000, vec![0, 4, 7]),
         (5000, vec![0, 4, 7, 7]),
         (5000, vec![0, 6, 7]),
-        // Choosing an item opens the quantity box; the press after each A is dropped.
+        // A on an item opens the quantity box: Right/Left pick a digit, Up/Down roll it. A
+        // again asks YES/NO.
+        (5000, vec![0, 0]),
+        (5000, vec![0, 0, 7]),
+        (5000, vec![0, 0, 6, 6]),
+        (5000, vec![0, 0, 4, 6, 6]),
+        (5000, vec![0, 0, 6, 7, 7]),
+        (5000, vec![0, 0, 4, 6]),
+        (5000, vec![0, 0, 4, 6, 6, 4, 7]),
         (5000, vec![0, 0, 0]),
-        (5000, vec![0, 0, 0, 7]),
-        (5000, vec![0, 0, 0, 6, 6]),
-        (5000, vec![0, 0, 0, 4, 6, 6]),
-        (5000, vec![0, 0, 0, 6, 7, 7]),
-        (5000, vec![0, 0, 0, 6, 4, 6]),
-        (5000, vec![0, 0, 0, 6, 4, 6, 6, 4, 7]),
         // SELL (Down, A) with the scenario's bag: the sell list and its prices.
         (5000, vec![7]),
         (5000, vec![7, 0]),
         (5000, vec![7, 0, 7, 7]),
         (5000, vec![7, 0, 4]),
         (5000, vec![7, 0, 0]),
+        (5000, vec![7, 0, 0, 0]),
         (5000, vec![7, 0, 0, 6, 6]),
         (5000, vec![7, 0, 7, 0, 6, 4, 6]),
     ] {
@@ -215,35 +218,24 @@ fn shop_menu(platform: &mut Platform) {
         g.open_shop(0x680);
         g.story.set(0xc8f0, 0x80);
         g.story.set(0xc8f1, 0x06);
-        // The greeting opens with BUY; the emulator ignores the first Up/Down after it, so
-        // the port skips it too.
-        let mut fresh = false;
-        let mut box_fresh = false;
         for key in &keys {
             if !g.story.pages.is_empty() {
                 g.story.pages.clear();
                 g.story.page = 0;
             }
-            if fresh && matches!(key, 0 | 6 | 7) {
-                fresh = false;
-                box_fresh = false;
-                continue;
-            }
-            if box_fresh {
-                // The "how many" text takes the next press, whichever it is.
-                box_fresh = false;
-                fresh = false;
-                continue;
-            }
-            fresh = *key == 0 && !sell;
-            let phase = g.shop_phase();
-            box_fresh = *key == 0 && phase == 1;
             g.handle_key(match key {
                 7 => DOWN,
                 6 => UP,
                 4 => dwm_port::input::RIGHT,
                 _ => 13,
             });
+        }
+        // A quote waits for YES/NO once typed.
+        for _ in 0..800 {
+            if g.story.pages.is_empty() || g.story.dialogue_ready() {
+                break;
+            }
+            g.tick_story();
         }
         // The edited digit's underline blinks; the emulator's frame is the one that shows it.
         g.story.frame |= 16;
@@ -255,12 +247,12 @@ fn shop_menu(platform: &mut Platform) {
         let mut diffs = compare(&rom, platform, 0..13, &shop_names);
         // The emulator's list rewrites the first row's price from a scratch byte once the
         // quantity box is open (it shows 15 for a Herb); skip it there.
-        if keys.len() >= 3 {
+        if keys.len() >= 2 && !sell || keys.len() >= 3 {
             diffs.retain(|d| d.1 != 5 || d.0 < 14);
         }
         // The sell box's count of the chosen item is read through the same scratch byte.
         if sell && keys.len() >= 3 {
-            diffs.retain(|d| !(d.1 == 11 && (4..=5).contains(&d.0)));
+            diffs.retain(|d| !(d.1 == 11 && (2..=5).contains(&d.0)));
         }
         if !diffs.is_empty() {
             failures.push(format!("gold {gold} keys {keys:?}: {diffs:?}"));
@@ -332,7 +324,7 @@ fn shrine_menu(platform: &mut Platform) {
         (3, 3000, vec![0]),
         (4, 3000, vec![0, 0]),
         (4, 3000, vec![0, 0, 7]),
-        (4, 99999, vec![0, 0, 7, 7]),
+        (4, 9999, vec![0, 0, 7, 7]),
         (4, 3000, vec![0, 0, 7, 0]),
         (4, 3000, vec![0, 0, 0]),
         // Five monsters: the list pages. The first Down after it opens is dropped, Up/Down wrap
@@ -356,35 +348,16 @@ fn shrine_menu(platform: &mut Platform) {
         let (mut g, _dir) = new_game();
         g.party = (1..=count.min(4)).map(PartyMonster::from_enemy).collect();
         g.reserve = (5..=count).map(PartyMonster::from_enemy).collect();
-        // The emulator's fresh records show level 1 and zero stats; match them.
         for m in g.party.iter_mut().chain(g.reserve.iter_mut()) {
-            m.level = 1;
-            m.hp = 0;
-            m.mp = 0;
-            m.plus = 0;
-            m.stats = dwm_port::data::Stats {
-                hp: 0,
-                mp: 0,
-                attack: 0,
-                defense: 0,
-                agility: 0,
-                intelligence: 0,
-            };
+            m.level = 12;
         }
         g.set_gold(gold);
         g.open_breeding(Scene::Farm);
-        // The emulator drops the first Up/Down after a list opens.
-        let mut fresh = false;
         for key in &keys {
             if !g.story.pages.is_empty() || !g.breed_pages.is_empty() {
                 g.breed_pages.clear();
                 g.breed_page = 0;
             }
-            if fresh && matches!(key, 6 | 7) {
-                fresh = false;
-                continue;
-            }
-            fresh = *key == 0 && g.breed_phase == dwm_port::breeding::phase::MENU;
             g.handle_key(match key {
                 7 => dwm_port::input::DOWN,
                 6 => dwm_port::input::UP,
@@ -414,6 +387,11 @@ fn shrine_menu(platform: &mut Platform) {
         // species' values, so its digit columns are skipped.
         if keys == [0, 0, 0] {
             diffs.retain(|d| d.0 < 17);
+        }
+        // After the first list the ROM reads the selected row's level from a scratch byte that
+        // other windows overwrite (it shows 0), so that digit cell is not compared.
+        if keys.len() >= 2 {
+            diffs.retain(|d| *d != (12, 9, d.2));
         }
         if !diffs.is_empty() {
             failures.push(format!(

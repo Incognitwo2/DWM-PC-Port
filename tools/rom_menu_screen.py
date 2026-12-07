@@ -23,6 +23,8 @@ GAP = 45
 
 def boot():
     b = battle.setup([1], [1])
+    b.far_stubs = {}
+    b.g.hooks[0x3473] = b._ret  # the sound engine's update, run by the VBlank handler
     m = b.g.mem
     tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
     m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
@@ -30,12 +32,21 @@ def boot():
     return b
 
 
+TEXT = True  # run the typewriter; the shrine scenarios turn it off (they skip greetings)
+
+
 def frame(b, bank, entry, press=0):
     m = b.g.mem
     m[0xC846] = m[0xC845] = m[0xC847] = press
-    m[0xC825] = 0
+    if not TEXT:
+        m[0xC825] = 0
     m[0xDD80] = m[0xDD9A] = 0xFF
     b.call(bank, entry, budget=5_000_000)
+    # Text states: run the typewriter (ROM0 `$0618`) until it is done.
+    for _ in range(400 if TEXT else 0):
+        if not m[0xC825]:
+            break
+        b.call(0, 0x0618, budget=30_000_000)
 
 
 def run_menu(b, menu, bank, entry, presses=(), frames=40):
@@ -120,7 +131,11 @@ def hatch(gold, count, eggs, presses=()):
 
 def shrine(menu, gold, count, presses=(), eggs=0):
     """The breeding shrine (`$0A:$4BC3`, menus 5/6) with `count` monsters (enemy ids 1..)."""
+    global TEXT
+    TEXT = False
     b = battle.setup(list(range(1, min(count, 4) + 1)), [1])
+    b.far_stubs = {}
+    b.g.hooks[0x3473] = b._ret  # the sound engine's update, run by the VBlank handler
     m = b.g.mem
     for i in range(4, count):
         b.create(i, i + 1)  # more records, outside the party
@@ -128,6 +143,8 @@ def shrine(menu, gold, count, presses=(), eggs=0):
     m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
     m[0xFF40] = 0x93
     set_gold(m, gold)
+    for i in range(count):
+        m[0xCB0C + 0x95 * i] = 12  # level (`$0A:$5055` reads `CB0C` + record x `$95`)
     for i in range(count - eggs, count):
         m[0xCAC1 + 0x95 * i + 0x63] = 1
     run_menu(b, menu, 0x0A, 0x4BC3, presses)
