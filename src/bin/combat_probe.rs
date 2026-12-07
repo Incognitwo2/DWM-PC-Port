@@ -909,6 +909,57 @@ fn main() {
                 }
             ),
             "--create" => println!("{}", r::created_stat(v[0] as u16, v[1] as u8)),
+            // rng op arg gold nbag bag.. nparty (hp mp atk def agi int level)..: one gate NPC event
+            // ($04:$69A9-$6BDF); prints the observable state.
+            "--gate-event" => {
+                let mut g = probe_game();
+                g.set_rom_rng(dwm_port::rng::RomRng { state: v[0] as u16 });
+                g.set_gold(v[3] as u32);
+                let nbag = v[4] as usize;
+                g.bag = v[5..5 + nbag].iter().map(|&i| i as usize).collect();
+                let mut at = 5 + nbag;
+                let nparty = v[at] as usize;
+                at += 1;
+                for slot in v[at..at + 7 * nparty].chunks(7) {
+                    let mut m = dwm_port::game::PartyMonster::from_enemy(1);
+                    m.stats.hp = slot[0];
+                    m.stats.mp = slot[1];
+                    m.stats.attack = slot[2];
+                    m.stats.defense = slot[3];
+                    m.stats.agility = slot[4];
+                    m.stats.intelligence = slot[5];
+                    m.level = slot[6];
+                    g.party.push(m);
+                }
+                g.gate_event(v[1] as usize, v[2] as usize);
+                let mut out = vec![i32::from(g.rom_rng().state), i32::from(g.story.get(0xd8e1))];
+                for a in [0xc180u16, 0xc181, 0xc182, 0xc183, 0xc190, 0xc191] {
+                    out.push(i32::from(g.story.get(a)));
+                }
+                out.push(g.gold() as i32);
+                for a in 0xda02u16..=0xda09 {
+                    out.push(i32::from(g.story.get(a)));
+                }
+                out.push(g.bag.len() as i32);
+                out.extend(g.bag.iter().map(|&i| i as i32));
+                for m in &g.party {
+                    let s = &m.stats;
+                    out.extend([s.hp, s.mp, s.attack, s.defense, s.agility, s.intelligence]);
+                }
+                println!(
+                    "{}",
+                    out.iter()
+                        .map(|x| x.to_string())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                );
+            }
+            // px py nx ny: event $53's facing; floor last: event $58's warp.
+            "--gate-face" => println!(
+                "{}",
+                dwm_port::npc::face_toward(v[0], v[1], v[2], v[3]).map_or(-1, i32::from)
+            ),
+            "--gate-warp" => println!("{}", dwm_port::npc::warp_floor(v[0] as u8, v[1] as u8)),
             "--feed" => println!("{}", r::fed_join_score(v[0] as u16, v[1] as u16, v[2] != 0)),
             // bank pc (level cap hp max_hp mp max_mp ailments)×n: one event.
             "--event-party" => {

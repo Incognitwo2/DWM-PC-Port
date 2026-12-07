@@ -415,6 +415,17 @@ pub fn medicine_stat(stats: [u16; 6]) -> usize {
         .find(|&i| (i + 1..6).all(|j| w(i) <= w(j)))
         .unwrap_or(5)
 }
+/// `$04:$6A61` (event `$53`): which way a gate NPC turns to face the player, vertical offset first.
+/// Positions are pixels; only the 16-pixel cell matters. `None` when both are in the same cell.
+pub fn face_toward(px: i32, py: i32, nx: i32, ny: i32) -> Option<u8> {
+    if py >> 4 != ny >> 4 {
+        Some(if py < ny { 0 } else { 2 })
+    } else if px >> 4 != nx >> 4 {
+        Some(if px < nx { 3 } else { 1 })
+    } else {
+        None
+    }
+}
 /// `$04:$6BA0` (event `$58`): the wizard's warp moves the floor index `C939`
 /// 19 floors on, stopping two before the boss; the stairs flag then adds one.
 pub fn warp_floor(floor: u8, last: u8) -> u8 {
@@ -533,11 +544,7 @@ impl Game {
                 // $04:$6A61: face Terry, vertical offset first.
                 if let Some(npc) = self.gate_npc() {
                     let (px, py) = (self.player_x * 16 + 8, self.player_y * 16 + 8);
-                    let toward = if py >> 4 != npc.y >> 4 {
-                        if py < npc.y { 0 } else { 2 }
-                    } else if px >> 4 != npc.x >> 4 {
-                        if px < npc.x { 3 } else { 1 }
-                    } else {
+                    let Some(toward) = face_toward(px, py, npc.x, npc.y) else {
                         return;
                     };
                     self.story.set(GATE_NPC + 6, (toward + 2) & 3);
@@ -577,7 +584,9 @@ impl Game {
             0x56 => {
                 // `$04:$6B3A`: a tenth of the 24-bit purse.
                 let tax = self.gold() / 10;
-                self.story.set(0xd8e1, u8::from(tax != 0));
+                // `$04:$6B4E` stores the OR of the three bytes: the script only tests it for zero.
+                let [b0, b1, b2, _] = tax.to_le_bytes();
+                self.story.set(0xd8e1, b0 | b1 | b2);
                 if tax > 0 {
                     self.set_gold(self.gold() - tax);
                     self.story.set(0xc180, 0x01);
