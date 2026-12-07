@@ -1,0 +1,226 @@
+//! Menu screens against the cartridge's own rendering.
+//!
+//! `tools/rom_menu_screen.py` runs a menu's state machine on the emulator and prints the 160x144
+//! background as an ink mask (`#` = colour index 2 or 3, which `Canvas::ui_tile` draws in the
+//! palette's darkest colour) followed by the tile ids. The port draws pixels, not a tile map, so
+//! the comparison is per 8x8 cell: every cell the cartridge fills with a tile (id != 0) must hold
+//! the same ink in the port's framebuffer. Cells the cartridge leaves empty show the field map
+//! behind the menu and are not compared.
+mod common;
+use common::*;
+use dwm_port::{
+    data::ROM_UI_COLORS, effects::palette_index, game::Scene, platform::Platform, render,
+};
+use std::process::Command;
+
+struct RomScreen {
+    ink: Vec<Vec<bool>>,
+    tiles: Vec<Vec<u8>>,
+}
+
+fn rom_screen(args: &[&str]) -> RomScreen {
+    let out = Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tools/rom_menu_screen.py"
+        ))
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    RomScreen {
+        ink: lines[..144]
+            .iter()
+            .map(|l| l.chars().map(|c| c == '#').collect())
+            .collect(),
+        tiles: lines[144..162]
+            .iter()
+            .map(|l| {
+                l.split(' ')
+                    .map(|h| u8::from_str_radix(h, 16).unwrap())
+                    .collect()
+            })
+            .collect(),
+    }
+}
+
+#[allow(clippy::needless_range_loop)] // pixel coordinates index both frames
+/// Differing ink pixels per compared cell as `(column, row, count)`.
+fn compare(
+    rom: &RomScreen,
+    platform: &mut Platform,
+    rows: std::ops::Range<usize>,
+    names: bool,
+) -> Vec<(usize, usize, usize)> {
+    let c = ROM_UI_COLORS[palette_index(0xd2, 3)];
+    let pixels = platform.pixels().unwrap();
+    if let Ok(path) = std::env::var("DWM_DUMP_PPM") {
+        let mut ppm = b"P6\n640 576\n255\n".to_vec();
+        for pixel in pixels.as_chunks::<4>().0 {
+            ppm.extend_from_slice(&pixel[..3]);
+        }
+        std::fs::write(path, ppm).unwrap();
+    }
+    let mut diffs = Vec::new();
+    for row in rows {
+        for column in 0..20 {
+            // Tile 0 is empty; `$B0`-`$D3` are the text window's runtime letters and `$80`-`$A3`
+            // a shop list's item names, which the emulator harness cannot type (the port draws
+            // both in the dialogue font).
+            let tile = rom.tiles[row][column];
+            if tile == 0
+                || (0xb0..=0xd3).contains(&tile)
+                || (names && (0x80..=0xa3).contains(&tile))
+            {
+                continue;
+            }
+            let mut count = 0;
+            for y in row * 8..row * 8 + 8 {
+                for x in column * 8..column * 8 + 8 {
+                    // The framebuffer is 4x (640x576), R,G,B,A.
+                    let at = ((y * 4 + 1) * 640 + x * 4 + 1) * 4;
+                    let ink = pixels[at..at + 3] == c;
+                    count += usize::from(ink != rom.ink[y][x]);
+                }
+            }
+            if count > 0 {
+                if std::env::var("DWM_DUMP_CELL").is_ok_and(|v| v == format!("{column},{row}")) {
+                    for y in row * 8..row * 8 + 8 {
+                        let line = |ink: &dyn Fn(usize, usize) -> bool| {
+                            (column * 8..column * 8 + 8)
+                                .map(|x| if ink(x, y) { '#' } else { '.' })
+                                .collect::<String>()
+                        };
+                        let port = line(&|x, y| {
+                            let at = ((y * 4 + 1) * 640 + x * 4 + 1) * 4;
+                            pixels[at..at + 3] == c
+                        });
+                        eprintln!("{} {}", line(&|x, y| rom.ink[y][x]), port);
+                    }
+                }
+                diffs.push((column, row, count));
+            }
+        }
+    }
+    diffs
+}
+
+fn arena_game(cleared: u8, gold: u32) -> (dwm_port::game::Game, TestDir) {
+    let (mut g, dir) = new_game();
+    g.story.enabled = true;
+    g.story.set(0xcab4, cleared);
+    g.set_gold(gold);
+    g.open_arena();
+    g.scene = Scene::Arena;
+    (g, dir)
+}
+
+#[test]
+#[ignore = "Requires SDL video; make check uses SDL_VIDEODRIVER=dummy"]
+fn menus_match_the_cartridge_screens() {
+    // One SDL platform may be active at a time, so the screens share a test.
+    let mut platform = Platform::new().unwrap();
+    arena_registration(&mut platform);
+    shop_menu(&mut platform);
+}
+
+fn arena_registration(platform: &mut Platform) {
+    let mut failures = Vec::new();
+    use dwm_port::input::DOWN;
+    // Classes cleared, gold, and Down presses (joypad bit 7) before the screen is read.
+    for (cleared, gold, downs) in [
+        (0u8, 100u32, 0),
+        (2, 10000, 0),
+        (2, 10000, 2),
+        (4, 99999, 0),
+        (4, 99999, 1),
+        (7, 5, 0),
+    ] {
+        let mut args = vec!["arena".to_string(), cleared.to_string(), gold.to_string()];
+        args.extend(std::iter::repeat_n("7".to_string(), downs));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = arena_game(cleared, gold);
+        for _ in 0..downs {
+            g.arena_input(DOWN);
+        }
+        render::draw(&mut g, platform);
+        // The text window (rows 13-17) belongs to the message system; the shop opens it with the
+        // greeting, which the port prints later.
+        let diffs = compare(&rom, platform, 0..18, false);
+        if !diffs.is_empty() {
+            failures.push(format!(
+                "cleared {cleared} gold {gold} downs {downs}: {diffs:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn shop_menu(platform: &mut Platform) {
+    use dwm_port::input::{DOWN, UP};
+    let mut failures = Vec::new();
+    // Gold, and joypad presses before the screen is read (7 = Down, 6 = Up).
+    for (gold, keys) in [
+        (0u32, vec![]),
+        (1234, vec![]),
+        (1234, vec![7]),
+        (99999, vec![7, 7]),
+        (99999, vec![7, 7, 7]),
+        (500, vec![6]),
+        (500, vec![6, 6]),
+        // BUY (A, bit 0), then the list. The cartridge drops the first Up or Down after the
+        // greeting (see `shop_menu`), Right turns the page.
+        (5000, vec![0]),
+        (5000, vec![0, 7]),
+        (5000, vec![0, 7, 7]),
+        (5000, vec![0, 7, 7, 7]),
+        (5000, vec![0, 4]),
+        (5000, vec![0, 4, 7]),
+        (5000, vec![0, 4, 7, 7]),
+        (5000, vec![0, 6, 7]),
+    ] {
+        let mut args = vec!["shop".to_string(), gold.to_string()];
+        args.extend(keys.iter().map(|k| k.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.story.enabled = true;
+        g.set_gold(gold);
+        g.open_shop(0x680);
+        g.story.set(0xc8f0, 0x80);
+        g.story.set(0xc8f1, 0x06);
+        // The greeting opens with BUY; the emulator ignores the first Up/Down after it, so
+        // the port skips it too.
+        let mut fresh = false;
+        for key in &keys {
+            if !g.story.pages.is_empty() {
+                g.story.pages.clear();
+                g.story.page = 0;
+            }
+            if fresh && matches!(key, 6 | 7) {
+                fresh = false;
+                continue;
+            }
+            fresh = *key == 0;
+            g.handle_key(match key {
+                7 => DOWN,
+                6 => UP,
+                4 => dwm_port::input::RIGHT,
+                _ => 13,
+            });
+        }
+        render::draw(&mut g, platform);
+        // The text window (rows 13-17) belongs to the message system; the shop opens it with the
+        // greeting, which the port prints later.
+        let diffs = compare(&rom, platform, 0..13, true);
+        if !diffs.is_empty() {
+            failures.push(format!("gold {gold} keys {keys:?}: {diffs:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

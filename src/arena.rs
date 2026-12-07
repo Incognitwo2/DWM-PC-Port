@@ -40,14 +40,16 @@ impl Game {
         }
         let current = usize::from(self.story.get(0xf780));
         if matches!(key, UP | 119 | DOWN | 115) && self.story.get(0xf781) == 0 {
-            let at = classes.iter().position(|&i| i == current).unwrap_or(0);
-            let delta = if matches!(key, UP | 119) {
-                classes.len() - 1
+            // `$5B64`: the cursor wraps over the page's four rows, cleared classes included
+            // (`tests/rom_screens.rs`); only an uncleared class can be chosen.
+            let first = if current < 4 { 0 } else { 4 };
+            let row = current.saturating_sub(first) % 4;
+            let row = if matches!(key, UP | 119) {
+                row + 3
             } else {
-                1
-            };
-            self.story
-                .set(0xf780, classes[(at + delta) % classes.len()] as u8);
+                row + 1
+            } % 4;
+            self.story.set(0xf780, (first + row) as u8);
             self.status.clear();
         } else if matches!(key, 13 | 32 | 122) {
             if !classes.contains(&current) {

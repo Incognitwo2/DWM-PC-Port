@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Run one cartridge menu screen on the emulator and print what it draws.
+
+The menus draw into the background map, so the screen is the 20x18 tile map at `$9800` with
+the tile graphics in VRAM. Output (stdout): 144 lines of 160 characters, `#` where a background
+pixel has colour index 2 or 3 (the ink the port's `ui_tile` draws) and `.` elsewhere, then 18
+lines of 20 two-digit hex tile ids.
+
+Scenarios: `arena CLEARED GOLD [PRESS..]`, with CLEARED the classes beaten (`CAB4`), GOLD the
+purse and PRESS joypad bits (0 A, 1 B, 4 Right, 5 Left, 6 Up, 7 Down) applied one per 45 frames.
+"""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'tools'))
+import battle_rng_trace as battle  # noqa: E402
+import emit_graphics  # noqa: E402
+
+BUTTONS = {0: 0x01, 1: 0x02, 4: 0x10, 5: 0x20, 6: 0x40, 7: 0x80}
+GAP = 45
+
+
+def boot():
+    b = battle.setup([1], [1])
+    m = b.g.mem
+    tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
+    m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
+    m[0xFF40] = 0x93
+    return b
+
+
+def frame(b, bank, entry, press=0):
+    m = b.g.mem
+    m[0xC846] = m[0xC845] = m[0xC847] = press
+    m[0xC825] = 0
+    m[0xDD80] = m[0xDD9A] = 0xFF
+    b.call(bank, entry, budget=5_000_000)
+
+
+def run_menu(b, menu, bank, entry, presses=(), frames=40):
+    m = b.g.mem
+    m[0xC8EF], m[0xC905] = menu, 0
+    for _ in range(frames):
+        frame(b, bank, entry)
+    for bit in presses:
+        frame(b, bank, entry, BUTTONS[bit])
+        for _ in range(GAP):
+            frame(b, bank, entry)
+
+
+def screen(b):
+    """(ink rows, tile id rows) of the background as the LCD shows it."""
+    m = b.g.mem
+    scx, scy = m[0xFF43], m[0xFF42]
+    unsigned = m[0xFF40] & 0x10
+    map_base = 0x9C00 if m[0xFF40] & 0x08 else 0x9800
+
+    def pixel(x, y):
+        x, y = (x + scx) & 255, (y + scy) & 255
+        tile = m[map_base + (y >> 3) * 32 + (x >> 3)]
+        base = 0x8000 + tile * 16 if unsigned else 0x9000 + (tile - 256 if tile > 127 else tile) * 16
+        row = base + (y & 7) * 2
+        bit = 7 - (x & 7)
+        return ((m[row] >> bit) & 1) | (((m[row + 1] >> bit) & 1) << 1)
+
+    ink = [''.join('#' if pixel(x, y) >= 2 else '.' for x in range(160)) for y in range(144)]
+    ids = [' '.join('%02x' % m[map_base + ((r + (scy >> 3)) & 31) * 32 + ((c + (scx >> 3)) & 31)]
+                    for c in range(20)) for r in range(18)]
+    return ink, ids
+
+
+def set_gold(m, gold):
+    m[0xCA4B], m[0xCA4C], m[0xCA4D] = gold & 255, gold >> 8 & 255, gold >> 16
+
+
+def settled(b, bank, entry):
+    """The screen once the blinking cursor `$E8` is drawn."""
+    for _ in range(60):
+        ink, ids = screen(b)
+        if any('e8' in row.split() for row in ids):
+            break
+        frame(b, bank, entry)
+    return ink, ids
+
+
+def arena(cleared, gold, presses=()):
+    b = boot()
+    b.g.mem[0xCAB4] = cleared
+    set_gold(b.g.mem, gold)
+    run_menu(b, 4, 9, 0x5B64, presses)
+    return settled(b, 9, 0x5B64)
+
+
+def shop(gold, presses=()):
+    """The shop's BUY/SELL/EXIT window (`$09:$45F3`, menu 0)."""
+    b = boot()
+    set_gold(b.g.mem, gold)
+    b.g.mem[0xC8F0], b.g.mem[0xC8F1] = 0x80, 0x06
+    run_menu(b, 0, 9, 0x45F3, presses, frames=60)
+    return settled(b, 9, 0x45F3)
+
+
+def shrine(menu, gold, count, presses=()):
+    """The breeding shrine (`$0A:$4BC3`, menus 5/6) with `count` monsters (enemy ids 1..)."""
+    b = battle.setup(list(range(1, count + 1)), [1])
+    m = b.g.mem
+    tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
+    m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
+    m[0xFF40] = 0x93
+    set_gold(m, gold)
+    run_menu(b, menu, 0x0A, 0x4BC3, presses)
+    return settled(b, 0x0A, 0x4BC3)
+
+
+# name -> (function, number of leading scenario arguments before the presses)
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shrine': (shrine, 3)}
+
+
+def main():
+    name, *rest = sys.argv[1:]
+    run, leading = SCENARIOS[name]
+    values = [int(x) for x in rest]
+    ink, ids = run(*values[:leading], presses=values[leading:])
+    print('\n'.join(ink))
+    print('\n'.join(ids))
+
+
+if __name__ == '__main__':
+    main()

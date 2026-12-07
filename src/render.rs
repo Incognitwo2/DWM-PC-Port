@@ -101,7 +101,7 @@ impl Canvas<'_> {
     /// sheet (`$2E:$00` at tile `$D0`), then the dialogue font.
     fn menu_text(&mut self, x: i32, y: i32, sheet: LetterSheet, text: impl AsRef<str>) {
         // `$D4`–`$FF`: Y E S, G L V, H M P, ':', '/', the `$E8` cursor, 0–9.
-        const SHARED: [(char, usize); 12] = [
+        const SHARED: [(char, usize); 13] = [
             ('Y', 0x04),
             ('E', 0x05),
             ('S', 0x06),
@@ -114,6 +114,8 @@ impl Canvas<'_> {
             (':', 0x14),
             ('/', 0x15),
             ('>', 0x18),
+            // `$E9`: the cursor of a menu whose entry was chosen.
+            ('»', 0x19),
         ];
         for (i, ch) in text.as_ref().chars().enumerate() {
             let x = x + i as i32 * 8;
@@ -334,9 +336,15 @@ impl Canvas<'_> {
         // `$09:$465A`: the menu (`$6F3C`, 8×7) and gold (`$6F1F`, 8×3: a
         // "G" tile, then the amount from column 14) stay under the list.
         self.rom_window(9, 0x6f3c, LetterSheet::Shop);
-        if g.shop_phase() == 0 {
-            self.menu_text(8, 8 + g.shop_cursor() as i32 * 16, LetterSheet::Shop, ">");
-        }
+        // The main menu's cursor (`$E8`, or `$E9` once an entry is chosen and the list is up)
+        // is the shop menu's own choice; `shop_cursor` is the list's.
+        let cursor = if g.shop_phase() == 0 {
+            g.shop_cursor()
+        } else {
+            usize::from(g.shop_selling())
+        };
+        let mark = if g.shop_phase() == 0 { ">" } else { "»" };
+        self.menu_text(8, 8 + cursor as i32 * 16, LetterSheet::Shop, mark);
         self.rom_window(9, 0x6f1f, LetterSheet::Shop);
         self.menu_text(112, 8, LetterSheet::Shop, format!("{:>5}", g.gold()));
         if g.shop_phase() == 0 {
@@ -364,6 +372,14 @@ impl Canvas<'_> {
             if first + row == g.shop_cursor() {
                 self.menu_text(16, y, LetterSheet::Shop, ">");
             }
+        }
+        // `$43C0`: with more than one page, the bottom border shows the page digit and `$E7`.
+        let pages = stock.len().div_ceil(crate::shop::SHOP_PAGE);
+        if pages > 1 {
+            // The two tiles replace the border's.
+            self.fill(136, 96, 16, 8, self.ui_color(1));
+            self.window_digits(136, 96, &format!("{}", first / crate::shop::SHOP_PAGE + 1));
+            self.ui_tile(144, 96, ROM_WINDOW_TILES, 0xe7 - 0xd0);
         }
         if g.shop_phase() >= 2 {
             // `$7033` (buy, 4×3) or `$7044` (sell, 7×3) at row 10: two
@@ -520,8 +536,9 @@ impl Canvas<'_> {
             }
         }
         if let Some(page) = g.story.pages.get(g.story.page) {
-            let y = if g.farm.is_some() {
-                // `$12:$44CB` keeps the `$2E07` window at rows 13-17.
+            let y = if g.farm.is_some() || g.scene == Scene::Shop {
+                // `$12:$44CB` (farm) and `$09:$45F3` (shop) keep the `$2E07` window at rows
+                // 13-17, whatever the player's position (`tests/rom_screens.rs`).
                 self.window(0, 104, 20, 5);
                 104
             } else if g.text_window_open() {
