@@ -849,8 +849,12 @@ fn learned_skills_breeding_and_growth_survive_migration() {
         }
     };
     g.handle_key(13); // BREED
-    g.handle_key(13); // first parent
-    g.handle_key(13); // second parent
+    for _ in 0..2 {
+        // A parent, then INFO/OK (`$0A:$7463`): Down to OK and A.
+        g.handle_key(13);
+        g.handle_key(dwm_port::input::DOWN);
+        g.handle_key(13);
+    }
     read(&mut g);
     assert_eq!(g.breed_phase, dwm_port::breeding::phase::RECORD);
     let expected = g.breed_result.unwrap();
