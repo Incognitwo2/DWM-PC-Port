@@ -960,6 +960,44 @@ fn main() {
                 dwm_port::npc::face_toward(v[0], v[1], v[2], v[3]).map_or(-1, i32::from)
             ),
             "--gate-warp" => println!("{}", dwm_port::npc::warp_floor(v[0] as u8, v[1] as u8)),
+            // actor field typ flags patrol8 patrol9 x y value: event $0D's byte store into slot `actor`
+            // (`$04:$5968`); prints the slot bytes +0, +5, +8, +9, +$18..+$1B afterwards.
+            "--script-write" => {
+                let mut g = probe_game();
+                g.story.actors = vec![dwm_port::story::Actor::default(); 3];
+                let id = v[0] as usize;
+                if id > 0 {
+                    let a = &mut g.story.actors[id - 1];
+                    a.typ = v[2] as u8;
+                    a.hidden = v[2] & 0x40 != 0;
+                    a.x = v[6] - 8;
+                    a.y = v[7] - 8;
+                    g.story
+                        .set(dwm_port::story::ACTOR_FLAGS + id as u16, v[3] as u8);
+                    let patrol = 0xf100 + (id as u16 - 1) * 4;
+                    g.story.set(patrol, v[4] as u8);
+                    g.story.set(patrol + 1, v[5] as u8);
+                }
+                g.script_write(id, v[1] as u16, v[8] as u16);
+                if id == 0 {
+                    println!("{}", g.story.get(v[1] as u16));
+                } else {
+                    let a = &g.story.actors[id - 1];
+                    let patrol = 0xf100 + (id as u16 - 1) * 4;
+                    let (px, py) = ((a.x + 8) as u16, (a.y + 8) as u16);
+                    println!(
+                        "{} {} {} {} {} {} {} {}",
+                        a.typ,
+                        g.story.get(dwm_port::story::ACTOR_FLAGS + id as u16),
+                        g.story.get(patrol),
+                        g.story.get(patrol + 1),
+                        px & 255,
+                        px >> 8,
+                        py & 255,
+                        py >> 8
+                    );
+                }
+            }
             "--feed" => println!("{}", r::fed_join_score(v[0] as u16, v[1] as u16, v[2] != 0)),
             // bank pc (level cap hp max_hp mp max_mp ailments)×n: one event.
             "--event-party" => {

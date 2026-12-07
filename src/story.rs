@@ -906,7 +906,7 @@ impl Game {
             self.story.set(WINDOW_STATE, 0);
         }
     }
-    fn script_write(&mut self, actor: usize, field: u16, value: u16) {
+    pub fn script_write(&mut self, actor: usize, field: u16, value: u16) {
         if actor == 0 {
             self.story.set(field, value as u8);
             if field == 0xff90 {
