@@ -142,6 +142,7 @@ fn menus_match_the_cartridge_screens() {
     shop_menu(&mut platform);
     shrine_menu(&mut platform);
     record_prompt(&mut platform);
+    npc_breeding(&mut platform);
     hatch_menu(&mut platform);
 }
 
@@ -469,6 +470,41 @@ fn record_prompt(platform: &mut Platform) {
         );
         if !diffs.is_empty() {
             failures.push(format!("record keys {keys:?}: {diffs:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Menu 5: an NPC's offer (YES/NO), then the WHO list.
+fn npc_breeding(platform: &mut Platform) {
+    use dwm_port::game::PartyMonster;
+    let mut failures = Vec::new();
+    for keys in [vec![], vec![7], vec![0], vec![0, 7], vec![0, 7, 7]] {
+        let mut args = vec!["npc".to_string(), "3000".into(), "4".into()];
+        args.extend(keys.iter().map(|k| k.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.party = [1, 101, 11, 102].map(PartyMonster::from_enemy).to_vec();
+        for (i, m) in g.party.iter_mut().enumerate() {
+            m.level = 12;
+            m.female = i % 2 == 1;
+        }
+        g.reserve.clear();
+        g.set_gold(3000);
+        g.open_npc_breeding(0x134, 0x600);
+        for key in &keys {
+            g.breed_pages.clear();
+            g.breed_page = 0;
+            g.handle_key(match key {
+                7 => dwm_port::input::DOWN,
+                _ => 13,
+            });
+        }
+        g.breed_page = g.breed_pages.len().saturating_sub(1);
+        render::draw(&mut g, platform);
+        let diffs = compare(&rom, platform, 0..13, &[0x78..=0x7c, 0x80..=0x8f]);
+        if !diffs.is_empty() {
+            failures.push(format!("npc keys {keys:?}: {diffs:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

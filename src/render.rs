@@ -154,13 +154,27 @@ impl Canvas<'_> {
     /// pixel origin. Tiles the game fills in at runtime (names, numbers and
     /// item lists) are left blank for the caller to draw.
     fn rom_window(&mut self, bank: u8, address: u16, sheet: LetterSheet) -> (i32, i32) {
+        self.rom_window_at(bank, address, sheet, None)
+    }
+    /// `rom_window`, optionally moved to another column and row (a window the ROM's menus
+    /// open at several places).
+    fn rom_window_at(
+        &mut self,
+        bank: u8,
+        address: u16,
+        sheet: LetterSheet,
+        at: Option<(i32, i32)>,
+    ) -> (i32, i32) {
         let Some(w) = ROM_WINDOWS
             .iter()
             .find(|w| w.bank == bank && w.address == address)
         else {
             return (0, 0);
         };
-        let (x, y) = (i32::from(w.column) * 8, i32::from(w.row) * 8);
+        let (x, y) = match at {
+            Some((column, row)) => (column * 8, row * 8),
+            None => (i32::from(w.column) * 8, i32::from(w.row) * 8),
+        };
         let width = usize::from(w.width);
         self.fill(
             x,
@@ -2401,6 +2415,10 @@ impl Canvas<'_> {
             self.shrine(g);
             return;
         }
+        if (phase::NPC_OFFER..=phase::NPC_DONE).contains(&shown) {
+            self.npc_breeding(g, shown);
+            return;
+        }
         self.menu_background(match g.breed_phase {
             phase::PICK_EGG | phase::HATCH_OFFER | phase::TAKE_ALONG => "EGG",
             phase::MENU => "SHRINE",
@@ -2613,6 +2631,56 @@ impl Canvas<'_> {
             // `$0A:$7463` (column 13, row 0): INFO and OK, cursor `$E8` in column 14.
             self.rom_window(0xa, 0x7463, LetterSheet::Farm);
             self.ui_tile(112, 8 + at as i32 * 16, ROM_WINDOW_TILES, 0x18);
+        }
+        self.shrine_text(g);
+    }
+    /// Menu 5 (`$0A:$442D`), an NPC's offer: no menu behind it, the YES/NO window (`$70C5`
+    /// moved to column 14, row 8) and, once YES is answered, the WHO list (7×11 at the
+    /// corner, four rows of four-letter names from column 2 of rows 3-9) with the chosen
+    /// monster's level, name and gender (11×3 at row 10) while YES/NO stays up, dimmed.
+    fn npc_breeding(&mut self, g: &Game, shown: usize) {
+        use crate::breeding::phase;
+        let mut backdrop = g.clone();
+        backdrop.scene = Scene::Farm;
+        self.map(&backdrop);
+        let list = shown == phase::NPC_PICK;
+        if g.breed_question() || list {
+            self.rom_window_at(0xa, 0x70c5, LetterSheet::Farm, Some((14, 8)));
+            let row = if list { 0 } else { g.breed_cursor };
+            let tile = if list { 0x19 } else { 0x18 };
+            self.ui_tile(120, 72 + row as i32 * 16, ROM_WINDOW_TILES, tile);
+        }
+        if list {
+            let mut view = g.clone();
+            view.breed_phase = shown;
+            let choices = view.breed_choices();
+            let first = g.breed_cursor / 4 * 4;
+            self.window(0, 80, 11, 3);
+            if let Some(m) = choices.get(g.breed_cursor).and_then(|&i| g.roster_get(i)) {
+                self.ui_tile(8, 88, ROM_WINDOW_TILES, 0x0e);
+                self.window_digits(16, 88, &m.level.to_string());
+                let sign = if m.female { "♀" } else { "♂" };
+                self.ui_text(32, 88, format!("{}{sign}", truncate(m.display_name(), 4)));
+            }
+            self.window(0, 0, 7, 11);
+            self.ui_text(16, 8, "WHO");
+            for col in 0..7 {
+                let tile = match col {
+                    0 => 0x1c,
+                    6 => 0x1d,
+                    _ => 0x1b,
+                };
+                self.ui_tile(col * 8, 16, ROM_WINDOW_TILES, tile);
+            }
+            for (row, &i) in choices.iter().enumerate().skip(first).take(4) {
+                let y = 24 + (row - first) as i32 * 16;
+                if let Some(m) = g.roster_get(i) {
+                    self.ui_text(16, y, truncate(m.display_name(), 4));
+                }
+                if row == g.breed_cursor {
+                    self.ui_tile(8, y, ROM_WINDOW_TILES, 0x18);
+                }
+            }
         }
         self.shrine_text(g);
     }

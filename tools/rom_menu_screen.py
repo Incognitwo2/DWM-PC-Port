@@ -193,12 +193,54 @@ def record(gold, count, presses=()):
     return settled(b, 0x0A, 0x4BC3)
 
 
+def npc(gold, count, presses=()):
+    """Menu 5, the NPC breeding offer (`$0A:$442D`): the YES/NO offer, then the WHO list.
+
+    `presses` are sent one at a time with the typewriter finished; once the list is up
+    (`WHO` in row 1) the remaining presses move its cursor.
+    """
+    global TEXT
+    TEXT = True
+    b = battle.setup([1, 101, 11, 102][:count], [1])
+    b.far_stubs = {}
+    b.g.hooks[0x3473] = b._ret
+    m = b.g.mem
+    tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
+    m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
+    m[0xFF40] = 0x93
+    set_gold(m, gold)
+    for i in range(count):
+        m[0xCB0C + 0x95 * i] = 12
+    m[0xC8EF], m[0xC905] = 5, 0
+
+    def run(bit=None, wait=100):
+        frame(b, 0x0A, 0x442D, BUTTONS[bit] if bit is not None else 0)
+        for _ in range(wait):
+            frame(b, 0x0A, 0x442D)
+
+    def listed():
+        return screen(b)[1][1].split()[1:4] == ['9b', '94', '9c']
+
+    run(None, 160)
+    rest = list(presses)
+    if rest and rest[0] == 0:
+        # YES: press A until the list is up (the text pages need dismissing).
+        for _ in range(10):
+            if listed():
+                break
+            run(0)
+        rest = rest[1:]
+    for bit in rest:
+        run(bit)
+    return settled(b, 0x0A, 0x442D)
+
+
 def shop_sell(gold, presses=()):
     return shop(gold, presses, SELL_BAG)
 
 
 # name -> (function, number of leading scenario arguments before the presses)
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2)}
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2)}
 
 
 def main():
