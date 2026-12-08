@@ -2313,7 +2313,7 @@ impl Canvas<'_> {
     fn vault_screen(&mut self, g: &Game) -> bool {
         use crate::story::{MENU_STATE, PICKER_CURSOR, picker};
         let state = g.story.get(MENU_STATE);
-        if !matches!(state, 2 | 4 | 6 | 7) {
+        if !matches!(state, 2 | 4 | 6 | 7 | 12) {
             return false;
         }
         let cursor = usize::from(g.story.get(PICKER_CURSOR));
@@ -2333,6 +2333,7 @@ impl Canvas<'_> {
         // The kind's own cursor dims once an item list is open.
         let (kind_row, kind_tile) = match state {
             2 | 4 => (cursor, 0xe8),
+            12 => (1, 0xe9),
             _ => (0, 0xe9),
         };
         self.ui_tile(
@@ -2341,6 +2342,24 @@ impl Canvas<'_> {
             ROM_WINDOW_TILES,
             kind_tile - 0xd0,
         );
+        if state == 12 {
+            // `$09:$53E9`: the amount `$71CA` (five digit cells from column 14, the place's cell
+            // shows `$E6` while the cursor blinks) over the stored gold `$71E7`.
+            let (value, _, place) = g.picker_number();
+            self.rom_window(9, 0x71ca, LetterSheet::Field);
+            self.window_digits(112, 32, &format!("{value:05}"));
+            if g.story.frame & 16 != 0 {
+                let x = (14 + i32::from(place)) * 8;
+                self.fill(x, 32, 8, 8, self.ui_color(1));
+                self.ui_tile(x, 32, ROM_WINDOW_TILES, 0xe6 - 0xd0);
+            }
+            self.rom_window(9, 0x71e7, LetterSheet::Field);
+            self.ui_text(56, 88, "ITEM");
+            let stored = format!("{}", g.vault_gold());
+            self.window_digits((19 - stored.len() as i32) * 8, 88, &stored);
+            self.picker_prompt_window(g);
+            return true;
+        }
         if state >= 6 {
             self.rom_window(9, 0x7153, LetterSheet::Field);
             let options = g.picker_items();

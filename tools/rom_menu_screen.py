@@ -436,7 +436,32 @@ def namer(count, presses=()):
     return settled(b, 0x12, 0x6842)
 
 
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'vault': (vault, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1)}
+def vaultgold(stored, presses=()):
+    """The Vault's gold amount (`$09:$5439`): the typewriter is skipped (its question never
+    finishes in this harness), PRESSES move the digit/place."""
+    global TEXT
+    b = boot()
+    m = b.g.mem
+    set_gold(m, 1234)
+    m[0xCA4E:0xCA51] = bytes([stored & 255, stored >> 8 & 255, stored >> 16])
+    run_menu(b, 2, 9, 0x4EF9, (), frames=80)
+    # PUT, (the question), GOLD: the real key path; the typewriter is then skipped.
+    for bit in (8, 0, 8, 8, 0, 8, 8, 7, 8, 0):
+        for _ in range(2 if bit == 0 else 1):
+            frame(b, 9, 0x4EF9, BUTTONS[bit] if bit != 8 else 0)
+        for _ in range(16 if bit != 7 else 4):
+            frame(b, 9, 0x4EF9)
+    TEXT = False
+    for _ in range(30):
+        frame(b, 9, 0x4EF9)
+    for bit in presses:
+        frame(b, 9, 0x4EF9, BUTTONS[bit])
+        for _ in range(4):
+            frame(b, 9, 0x4EF9)
+    return screen(b)
+
+
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'vault': (vault, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1)}
 
 
 def main():

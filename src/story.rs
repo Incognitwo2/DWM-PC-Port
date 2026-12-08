@@ -1943,6 +1943,42 @@ impl Game {
         self.set_word24(PICKER_VALUE, min);
         self.story.set(PICKER_DIGIT, 0);
     }
+    fn open_gold(&mut self, prompt: u16) {
+        self.open_picker(picker::GOLD, prompt);
+        self.set_word24(PICKER_VALUE, 0);
+        self.story.set(PICKER_DIGIT, 2);
+    }
+    /// `$09:$590C` for the gold amount: the digit of the cursor's place.
+    fn gold_input(&mut self, key: i32) {
+        let (value, place) = (
+            self.word24(PICKER_VALUE),
+            u32::from(self.story.get(PICKER_DIGIT)),
+        );
+        let step = 10u32.pow(4 - place);
+        let digit = value / step % 10;
+        match key {
+            1073741906 | 119 => {
+                let to = (digit + 1) % 10;
+                self.set_word24(PICKER_VALUE, value - digit * step + to * step);
+            }
+            1073741905 | 115 => {
+                let to = (digit + 9) % 10;
+                self.set_word24(PICKER_VALUE, value - digit * step + to * step);
+            }
+            1073741904 | 97 => self.story.set(PICKER_DIGIT, ((place + 2) % 3) as u8),
+            1073741903 | 100 => self.story.set(PICKER_DIGIT, ((place + 1) % 3) as u8),
+            13 | 32 | 122 if value != 0 => {
+                self.play_sound(0x59);
+                self.story.set(PICKER_RESULT, 0);
+                self.story.set(PICKER, 0);
+            }
+            27 | 120 => {
+                self.story.set(PICKER_RESULT, 0xff);
+                self.story.set(PICKER, 0);
+            }
+            _ => {}
+        }
+    }
     fn number_input(&mut self, key: i32) {
         let (value, digits, digit) = self.picker_number();
         let (min, max) = (self.word24(PICKER_MIN), self.word24(PICKER_MAX));
@@ -1974,6 +2010,9 @@ impl Game {
         self.set_word24(PICKER_VALUE, value);
     }
     fn picker_input(&mut self, key: i32) {
+        if self.story.get(PICKER) == picker::GOLD {
+            return self.gold_input(key);
+        }
         if self.story.get(PICKER) == picker::NUMBER {
             return self.number_input(key);
         }
@@ -2543,14 +2582,14 @@ impl Game {
             }
             AGAIN => ITEMS_CHECK,
             GOLD => {
-                let (carried, stored) = (self.gold(), self.vault_gold());
+                let stored = self.vault_gold();
                 if take && stored == 0 {
                     say(self, 0x0f);
                     ELSE
                 } else {
                     let prompt = if take { 0x16 } else { 0x0a };
                     say(self, prompt);
-                    self.open_number(base + prompt, 0, if take { stored } else { carried.max(1) });
+                    self.open_gold(base + prompt);
                     GOLD_AMOUNT
                 }
             }
@@ -2877,6 +2916,11 @@ pub mod picker {
     /// A number from 1 (or 0) to [`super::PICKER_MAX`], digit by digit
     /// (`$434A`): up/down change the digit, left/right move between digits.
     pub const NUMBER: u8 = 5;
+    /// The Vault's gold amount (`$09:$5439`): five digits of which the first three (ten
+    /// thousands to hundreds) change, [`super::PICKER_DIGIT`] is the place (0 = ten thousands,
+    /// starting at the hundreds); Up/Down change the digit and wrap, Left/Right wrap the place,
+    /// A needs a non-zero amount.
+    pub const GOLD: u8 = 9;
     /// The Vault's windows `$501B` and `$50B0`: bank `$41` string group 2, ids `$0B` and `$0C`
     /// (three four-tile labels each). Egg service: the port's labels.
     pub const LISTS: [&[&str]; 3] = [

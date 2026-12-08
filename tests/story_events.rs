@@ -413,11 +413,10 @@ fn the_vault_stores_and_returns_items_and_gold() {
     const B: i32 = 27;
     const DOWN: i32 = 115;
     const UP: i32 = 119;
-    const LEFT: i32 = 97;
     let keys = [
         A, A, A, UP, A, // STORE, ITEMS, Herb, 2 of them
         B, B, // leave the list, then the ITEMS/GOLD window
-        A, DOWN, A, LEFT, LEFT, UP, UP, UP, A, // STORE, GOLD, 300
+        A, DOWN, A, UP, UP, UP, A, // STORE, GOLD, 300 (the cursor starts at the hundreds)
         DOWN, A, A, A, A, // TAKE OUT, ITEMS, Herb, 1
         B, B, DOWN, DOWN, A, // back out and QUIT
     ];

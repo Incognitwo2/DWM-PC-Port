@@ -190,6 +190,9 @@ fn menus_match_the_cartridge_screens() {
     if run("hatch") {
         hatch_menu(&mut platform);
     }
+    if run("vaultgold") {
+        vault_gold_screen(&mut platform);
+    }
     if run("namer") {
         namer_party_list(&mut platform);
     }
@@ -1209,6 +1212,57 @@ fn vault_screens(platform: &mut Platform) {
         let diffs = compare(&labels, platform, 0..7, &[]);
         if !diffs.is_empty() {
             failures.push(format!("vault labels {presses:?}: {diffs:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The Vault's gold amount (`$09:$5439`) against the emulator: the amount window with its
+/// place cursor and the stored gold, for keys that change digits and places.
+fn vault_gold_screen(platform: &mut Platform) {
+    use dwm_port::{
+        input::{DOWN, LEFT, RIGHT, UP},
+        story::{MENU_STATE, PICKER, PICKER_PROMPT, VAULT_ACTIVE, VAULT_MODE, picker},
+    };
+    // (ROM presses, the cursor blinks on a marker: the last key moved the place)
+    let cases: [(&[usize], bool); 6] = [
+        (&[], false),
+        (&[6, 6, 4], true),
+        (&[6, 6, 5], true),
+        (&[7], false),
+        (&[6, 6, 6, 4, 6, 6, 5, 5, 7], false),
+        (&[4, 4, 4], true),
+    ];
+    let mut failures = Vec::new();
+    for (presses, marker) in cases {
+        let mut args = vec!["vaultgold".to_string(), "123".into()];
+        args.extend(presses.iter().map(|b| b.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.story.enabled = true;
+        g.set_gold(1234);
+        g.story.set(dwm_port::story::VAULT_GOLD, 123);
+        g.story.set(VAULT_ACTIVE, 1);
+        g.story.set(VAULT_MODE, 0);
+        g.story.set(MENU_STATE, 12);
+        g.story.set(PICKER, picker::GOLD);
+        g.story.set(PICKER_PROMPT, 0x86);
+        g.story.set(PICKER_PROMPT + 1, 0x06);
+        g.story.set(dwm_port::story::PICKER_DIGIT, 2);
+        for &k in presses {
+            g.handle_key(match k {
+                6 => UP,
+                7 => DOWN,
+                4 => RIGHT,
+                _ => LEFT,
+            });
+        }
+        g.story.frame = if marker { 16 } else { 0 };
+        render::draw(&mut g, platform);
+        // Rows 13-17 hold the question's window; the label (`$A0`-`$A3`) is "ITEM".
+        let diffs = compare(&rom, platform, 0..13, &[0x40..=0x43, 0xa4..=0xaf]);
+        if !diffs.is_empty() {
+            failures.push(format!("vault gold {presses:?}: {diffs:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
