@@ -104,6 +104,8 @@ def emit(rom, destination):
     out.append('pub static ROM_SHOP_LETTERS: &[u8] = '+asset('shop-letters.2bpp',decode_stream(rom,0x2e,0x0e))+';')
     # The farm menu ($12:$442D) loads $2E:$10 at $8800; its letters A C D F H I
     # K L R T U W O N, the monster and egg icons and X sit at $90-$A2.
+    # The Library ($12:$6061) loads $2E:$14 at $9000: its frame and rules, tiles $01-$13.
+    out.append('pub static ROM_LIBRARY_FRAME_TILES: &[u8] = '+asset('library-frame.2bpp',decode_stream(rom,0x2e,0x14))+';')
     out.append('pub static ROM_FARM_LETTERS: &[u8] = '+asset('farm-letters.2bpp',decode_stream(rom,0x2e,0x10))+';')
     # $40C9 window streams: a tilemap offset, then tiles with $D8 ending each
     # row and $D9 the window.

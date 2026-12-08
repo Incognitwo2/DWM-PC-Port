@@ -196,6 +196,9 @@ fn menus_match_the_cartridge_screens() {
     if run("library") {
         library_lists(&mut platform);
     }
+    if run("librarypage") {
+        library_pages(&mut platform);
+    }
     if run("names") {
         shop_names(&mut platform);
     }
@@ -976,6 +979,74 @@ fn library_lists(platform: &mut Platform) {
         let diffs = compare(&shown, platform, 0..11, &[]);
         if !diffs.is_empty() {
             failures.push(format!("library names {owned:?} {presses:?}: {diffs:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The Library's species pages (`$12:$63D0`) against the emulator, whole screen: frame,
+/// portrait, name, parents, skills and description.
+fn library_pages(platform: &mut Platform) {
+    use dwm_port::story::LIBRARY_PAGE;
+    let mut failures = Vec::new();
+    // (owned, presses, species shown)
+    let cases: [(&[usize], &[usize], usize); 4] = [
+        (&[1, 2], &[0, 7, 0], 1),
+        (&[20, 21, 22], &[7, 0, 0], 20),
+        (&[20, 21, 22], &[7, 0, 7, 0], 21),
+        (&[110, 111, 112], &[], 0),
+    ];
+    for (owned, presses, shown) in cases {
+        if presses.is_empty() {
+            continue;
+        }
+        let mut args = vec!["library".to_string(), owned.len().to_string()];
+        args.extend(owned.iter().map(|o| o.to_string()));
+        args.extend(presses.iter().map(|b| b.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.story.enabled = true;
+        g.caught_species = [false; 221];
+        for &o in owned {
+            g.caught_species[o] = true;
+        }
+        g.story.set(LIBRARY_PAGE, shown as u8 + 1);
+        g.story.frame |= 16;
+        render::draw(&mut g, platform);
+        let diffs = compare(&rom, platform, 0..18, &[0x14..=0x7f, 0x80..=0xac]);
+        if !diffs.is_empty() {
+            failures.push(format!("library page {shown}: {diffs:?}"));
+        }
+        // The typed text, which the harness garbles after the lists: the name (group 5) and the
+        // skills (group 6, DA39) from a fresh typer each.
+        let name = rom_screen(&["names", "5", "9", &shown.to_string()]);
+        let mut typed = typed_names(&name, &[(1, 9, 9, 0)]);
+        let skills: Vec<String> = dwm_port::game::species(shown)
+            .skills
+            .iter()
+            .take(3)
+            .map(|s| s.to_string())
+            .collect();
+        if !skills.is_empty() {
+            let mut args = vec!["names", "6", "9"];
+            args.extend(skills.iter().map(String::as_str));
+            let typed_skills = rom_screen(&args);
+            let rows: Vec<_> = (0..skills.len()).map(|r| (8 + r, 10, 9, r)).collect();
+            let more = typed_names(&typed_skills, &rows);
+            for r in 0..144 {
+                for c in 0..160 {
+                    typed.ink[r][c] |= more.ink[r][c];
+                }
+            }
+            for r in 0..18 {
+                for c in 0..20 {
+                    typed.tiles[r][c] |= more.tiles[r][c];
+                }
+            }
+        }
+        let diffs = compare(&typed, platform, 0..11, &[]);
+        if !diffs.is_empty() {
+            failures.push(format!("library page text {shown}: {diffs:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

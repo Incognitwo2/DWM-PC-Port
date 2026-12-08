@@ -443,23 +443,65 @@ impl Canvas<'_> {
         if g.story.pages.is_empty()
             && let Some(id) = g.library_page()
         {
-            // The Library page (`$12:$63D0`): portrait, name, the two
-            // breeding parents (bank `$4D` group 0; a family's icon is font
-            // tile `$10` + family), three lines of description (group 1)
-            // and the species' three skills. The layout is the port's.
-            self.window(0, 0, 20, 18);
+            // The Library page (`$12:$63D0`): a fixed 20 by 18 tile frame (bank `$2E` entry `$14`
+            // tiles `$01`-`$13`), the portrait (36 tiles at `$80`) in columns 1-6, the species name
+            // (bank `$41` group 5, nine tiles) at column 9, the two breeding parents (bank `$4D`
+            // group 0; a family's icon is font tile `$10` + family) at column 10 of rows 4 and 6,
+            // the three skills (group 6, nine tiles) at column 10 of rows 8-10, and three lines of
+            // description (group 1, eighteen tiles) at rows 12, 14 and 16.
+            self.fill(0, 0, 160, 144, self.ui_color(1));
+            let mut frame = [[0usize; 20]; 18];
+            frame[0].fill(2);
+            frame[0][0] = 1;
+            frame[0][19] = 3;
+            for row in frame.iter_mut().take(17).skip(1) {
+                row[0] = 4;
+                row[19] = 5;
+            }
+            frame[17].fill(8);
+            frame[17][0] = 6;
+            frame[17][1] = 7;
+            frame[17][19] = 9;
+            frame[2][8] = 0x0a;
+            frame[2][9..18].fill(0x0b);
+            frame[2][18] = 0x0c;
+            frame[4][7] = 0x11;
+            frame[5][7] = 0x12;
+            frame[7][1] = 0x0d;
+            frame[7][2..18].fill(0x0e);
+            frame[7][18] = 0x0f;
+            frame[9][1..9].fill(0x10);
+            frame[13][1..19].fill(0x13);
+            frame[15][1..19].fill(0x13);
+            for (row, tiles) in frame.iter().enumerate() {
+                for (col, &tile) in tiles.iter().enumerate() {
+                    if tile != 0 {
+                        self.ui_tile(
+                            col as i32 * 8,
+                            row as i32 * 8,
+                            ROM_LIBRARY_FRAME_TILES,
+                            tile,
+                        );
+                    }
+                }
+            }
             self.monster_portrait(8, 8, id);
             let s = species(id);
-            self.ui_text(64, 12, s.name);
+            self.ui_text(72, 8, truncate(s.name, 9));
             if let Some(parents) = ROM_LIBRARY_PARENTS.get(id) {
                 for (row, &(family, name)) in parents.iter().enumerate() {
-                    let (x, y) = (64, 28 + row as i32 * 12);
+                    let (x, y) = (80, 32 + row as i32 * 16);
                     if family == 0 {
                         self.ui_text(x, y, name);
                     } else {
                         self.ui_tile(x, y, ROM_TEXT_FONT, 0x10 + usize::from(family - 1));
                         self.ui_text(x + 8, y, name);
                     }
+                }
+            }
+            for (row, &skill) in s.skills.iter().take(3).enumerate() {
+                if let Some(k) = SKILLS.get(skill) {
+                    self.ui_text(80, 64 + row as i32 * 8, truncate(k.name, 9));
                 }
             }
             for (row, line) in ROM_LIBRARY_TEXT
@@ -469,12 +511,7 @@ impl Canvas<'_> {
                 .lines()
                 .enumerate()
             {
-                self.ui_text(8, 64 + row as i32 * 10, line);
-            }
-            for (row, &skill) in s.skills.iter().enumerate() {
-                if let Some(k) = SKILLS.get(skill) {
-                    self.ui_text(16, 100 + row as i32 * 11, truncate(k.name, 12));
-                }
+                self.ui_text(8, 96 + row as i32 * 16, line);
             }
             return;
         }
