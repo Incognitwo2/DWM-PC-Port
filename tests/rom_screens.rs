@@ -262,6 +262,27 @@ fn shop_menu(platform: &mut Platform) {
                 _ => 13,
             });
         }
+        // The text the port printed last is the one the ROM printed last (the loop above clears
+        // earlier pages, so only a press that said something is checked).
+        // (Quotes carry the item and the price, which the bare expected game lacks.)
+        let plain = |id: usize| {
+            dwm_port::data::ROM_TEXTS
+                .iter()
+                .any(|t| t.id == id && t.subjects.is_empty())
+        };
+        if let (Some(&id), false) = (rom.texts.last(), g.story.pages.is_empty())
+            && plain(id)
+        {
+            let (mut want, _d) = new_game();
+            want.story.enabled = true;
+            want.story_say(id);
+            if g.story.pages != want.story.pages {
+                failures.push(format!(
+                    "shop keys {keys:?}: text {id:#x} {:?}, port {:?}",
+                    want.story.pages, g.story.pages
+                ));
+            }
+        }
         // A quote waits for YES/NO once typed.
         for _ in 0..800 {
             if g.story.pages.is_empty() || g.story.dialogue_ready() {

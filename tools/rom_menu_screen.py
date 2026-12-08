@@ -106,6 +106,7 @@ def settled(b, bank, entry):
 
 def arena(cleared, gold, presses=()):
     b = boot()
+    log_texts(b)
     b.g.mem[0xCAB4] = cleared
     set_gold(b.g.mem, gold)
     run_menu(b, 4, 9, 0x5B64, presses)
@@ -118,6 +119,7 @@ SELL_BAG = (1, 2, 2, 7, 0x28, 0x28, 0x28)
 def shop(gold, presses=(), bag=()):
     """The shop's BUY/SELL/EXIT window (`$09:$45F3`, menu 0); `bag` fills `CA51`."""
     b = boot()
+    log_texts(b)
     set_gold(b.g.mem, gold)
     for i in range(20):
         b.g.mem[0xCA51 + i] = bag[i] if i < len(bag) else 0xFF
