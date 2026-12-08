@@ -164,28 +164,75 @@ fn menus_match_the_cartridge_screens() {
 
 fn arena_registration(platform: &mut Platform) {
     let mut failures = Vec::new();
-    use dwm_port::input::DOWN;
-    // Classes cleared, gold, and Down presses (joypad bit 7) before the screen is read.
-    for (cleared, gold, downs) in [
-        (0u8, 100u32, 0),
-        (2, 10000, 0),
-        (2, 10000, 2),
-        (4, 99999, 0),
-        (4, 99999, 1),
-        (7, 5, 0),
-    ] {
+    use dwm_port::input::{DOWN, UP};
+    // Classes cleared, gold, and presses (joypad bits: 0 A, 6 Up, 7 Down) before the screen is
+    // read. The ROM harness runs the menu with text base 0, so only its text ids (offsets from
+    // the script's `$710`) are compared, not the words.
+    let cases: [(u8, u32, &[usize]); 12] = [
+        (0, 100, &[]),
+        (2, 10000, &[]),
+        (2, 10000, &[7, 7]),
+        (4, 99999, &[]),
+        (4, 99999, &[7]),
+        (7, 5, &[]),
+        // A on an uncleared class: the question (+4) with its YES/NO window.
+        (2, 10000, &[0]),
+        (4, 99999, &[7, 0]),
+        // Not enough gold (+5); Up/Down under the notice wait for it to close.
+        (2, 5, &[0]),
+        (2, 5, &[0, 7]),
+        // A on a cleared class (+6), then Down.
+        (2, 10000, &[6, 6, 0]),
+        (2, 10000, &[7, 7, 7, 0, 0]),
+    ];
+    for (cleared, gold, presses) in cases {
         let mut args = vec!["arena".to_string(), cleared.to_string(), gold.to_string()];
-        args.extend(std::iter::repeat_n("7".to_string(), downs));
+        args.extend(presses.iter().map(|b| b.to_string()));
         let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
         let (mut g, _dir) = arena_game(cleared, gold);
-        for _ in 0..downs {
-            g.arena_input(DOWN);
+        for &bit in presses {
+            for _ in 0..300 {
+                g.tick_story();
+            }
+            g.handle_key(match bit {
+                0 => 13,
+                6 => UP,
+                _ => DOWN,
+            });
         }
+        for _ in 0..300 {
+            g.tick_story();
+        }
+        // The text arrow blinks; the emulator's frame is the one that hides it.
+        g.story.frame |= 16;
         render::draw(&mut g, platform);
         let diffs = compare(&rom, platform, 0..18, &[]);
         if !diffs.is_empty() {
             failures.push(format!(
-                "cleared {cleared} gold {gold} downs {downs}: {diffs:?}"
+                "cleared {cleared} gold {gold} presses {presses:?}: {diffs:?}"
+            ));
+        }
+        // The text the ROM printed last is the text the port says (offset from the base).
+        if let (Some(&id), false) = (rom.texts.last(), g.story.pages.is_empty()) {
+            let (mut want, _d) = new_game();
+            want.story.enabled = true;
+            let got = g.story.pages.clone();
+            // The question's class letter is the port's own (`C180`); the ROM harness has none.
+            let letter = ["G", "F", "E", "D", "C", "B", "A", "S"]
+                .into_iter()
+                .find(|l| got.iter().any(|p| p.contains(&format!("in {l} class"))))
+                .unwrap_or("x");
+            want.set_subject_text(0xc180, letter);
+            want.story_say(0x710 + id);
+            let want_pages = want.story.pages.clone();
+            if got != want_pages {
+                failures.push(format!(
+                    "presses {presses:?}: text +{id} {want_pages:?}, port {got:?}"
+                ));
+            }
+        } else if let Some(&id) = rom.texts.last() {
+            failures.push(format!(
+                "presses {presses:?}: ROM text +{id}, port printed none"
             ));
         }
     }

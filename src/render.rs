@@ -559,7 +559,7 @@ impl Canvas<'_> {
             }
         }
         if let Some(page) = g.story.pages.get(g.story.page) {
-            let y = if g.farm.is_some() || g.scene == Scene::Shop {
+            let y = if g.farm.is_some() || matches!(g.scene, Scene::Shop | Scene::Arena) {
                 // `$12:$44CB` (farm) and `$09:$45F3` (shop) keep the `$2E07` window at rows
                 // 13-17, whatever the player's position (`tests/rom_screens.rs`).
                 self.window(0, 104, 20, 5);
@@ -586,7 +586,15 @@ impl Canvas<'_> {
             if g.story.frame & 16 == 0 {
                 self.ui_tile(80, y + 32, ROM_WINDOW_TILES, 0xea - 0xd0);
             }
-            if g.story.choice && g.story.page + 1 == g.story.pages.len() && g.scene == Scene::Shop {
+            if g.story.choice && g.story.page + 1 == g.story.pages.len() && g.scene == Scene::Arena
+            {
+                // `$09:$6ED5` (`$5E14`): the arena's YES/NO box.
+                self.rom_window(9, 0x6ed5, LetterSheet::Shop);
+                self.menu_text(120, 72 + g.story.answer as i32 * 16, LetterSheet::Shop, ">");
+            } else if g.story.choice
+                && g.story.page + 1 == g.story.pages.len()
+                && g.scene == Scene::Shop
+            {
                 // `$09:$6EFA`: the shop's own YES/NO box, column 14 of row 8.
                 self.rom_window(9, 0x6efa, LetterSheet::Shop);
                 self.menu_text(120, 72 + g.story.answer as i32 * 16, LetterSheet::Shop, ">");
@@ -2165,7 +2173,12 @@ impl Canvas<'_> {
                 self.ui_text(8, y, "★");
             }
             if id == selected {
-                self.menu_text(16, y, LetterSheet::Shop, ">");
+                if g.story.pages.is_empty() && g.story.get(0xf781) != 2 {
+                    self.menu_text(16, y, LetterSheet::Shop, ">");
+                } else {
+                    // A chosen row (bit 7 of `C8E2`, `$42F1`) shows `$E9` under its text.
+                    self.ui_tile(16, y, ROM_WINDOW_TILES, 0xe9 - 0xd0);
+                }
             }
             self.ui_text(24, y, crate::arena::CLASS_NAMES[id]);
             self.ui_text(40, y, "CLASS");
@@ -2177,19 +2190,11 @@ impl Canvas<'_> {
             );
         }
         self.window(0, 104, 20, 5);
-        let prompt = if g.story.get(0xf781) != 0 {
-            format!(
-                "ENTER {} CLASS?\nFEE {}G",
-                crate::arena::CLASS_NAMES[selected],
-                ROM_ARENA_FEES[selected]
-            )
-        } else if g.status.is_empty() {
-            "WHICH CLASS?".into()
-        } else {
-            g.status.clone()
-        };
-        for (row, line) in prompt.lines().take(2).enumerate() {
-            self.ui_text(8, 112 + row as i32 * 16, line);
+        // The window's text is the script's own (`$710` + n), printed as story pages.
+        if g.story.pages.is_empty() {
+            for (row, line) in g.status.lines().take(2).enumerate() {
+                self.ui_text(8, 112 + row as i32 * 16, line);
+            }
         }
     }
     fn storage(&mut self, g: &Game) {

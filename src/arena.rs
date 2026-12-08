@@ -18,20 +18,49 @@ impl Game {
             self.arena_classes().first().copied().unwrap_or(7) as u8,
         );
         self.story.set(0xf781, 0);
+        // The script's text base (`$FF04 4 $710`, bank 13 `$47FE`) lives at `C8F0`.
+        self.story.set(0xc8f0, 0x10);
+        self.story.set(0xc8f1, 0x07);
         self.status.clear();
         self.scene = Scene::Arena;
         self.return_scene = Scene::Farm;
     }
+    fn arena_text(&mut self, offset: u16) {
+        let base = u16::from(self.story.get(0xc8f0)) | u16::from(self.story.get(0xc8f1)) << 8;
+        self.story_say(usize::from(base + offset));
+    }
+    /// The answer to `$5E0A`'s question once its text and YES/NO window have closed:
+    /// YES (`C83C` = 0) takes the fee (`$2424`) and enters the class (`D9CE`, `$5E99`); NO or B
+    /// redraws the page and prints text +1 (`$5E40`).
+    pub fn tick_arena(&mut self) {
+        if self.scene != Scene::Arena || self.story.get(0xf781) != 2 || !self.story.pages.is_empty()
+        {
+            return;
+        }
+        self.story.set(0xf781, 0);
+        if self.story.get(0xc83c) != 0 {
+            self.arena_text(1);
+            return;
+        }
+        let current = usize::from(self.story.get(0xf780));
+        let fee = u32::from(ROM_ARENA_FEES[current]);
+        self.set_gold(self.gold().saturating_sub(fee));
+        self.story.set(0xd9ce, current as u8);
+        self.story.set(0xd9cd, 0);
+        self.story.set(0xfff1, 0);
+        self.scene = Scene::Farm;
+        self.save_game();
+    }
     pub fn arena_input(&mut self, key: i32) {
+        // `$5C43`-`$5D33`: the page waits while a text prints (state 8 returns to the cursor).
+        if !self.story.pages.is_empty() || self.story.get(0xf781) == 2 {
+            return;
+        }
         let classes = self.arena_classes();
         if matches!(key, 27 | 120) {
-            if self.story.get(0xf781) != 0 {
-                self.story.set(0xf781, 0);
-            } else {
-                self.story.set(0xd9cd, 255);
-                self.story.set(0xfff1, 0);
-                self.scene = Scene::Farm;
-            }
+            self.story.set(0xd9cd, 255);
+            self.story.set(0xfff1, 0);
+            self.scene = Scene::Farm;
             self.save_game();
             return;
         }
@@ -39,7 +68,7 @@ impl Game {
             return;
         }
         let current = usize::from(self.story.get(0xf780));
-        if matches!(key, UP | 119 | DOWN | 115) && self.story.get(0xf781) == 0 {
+        if matches!(key, UP | 119 | DOWN | 115) {
             // `$5B64`: the cursor wraps over the page's four rows, cleared classes included
             // (`tests/rom_screens.rs`); only an uncleared class can be chosen.
             let first = if current < 4 { 0 } else { 4 };
@@ -52,25 +81,21 @@ impl Game {
             self.story.set(0xf780, (first + row) as u8);
             self.status.clear();
         } else if matches!(key, 13 | 32 | 122) {
-            if !classes.contains(&current) {
-                return;
-            }
-            if self.story.get(0xf781) == 0 {
-                self.story.set(0xf781, 1);
+            let cleared = usize::from(self.story.get(0xcab4)).min(8);
+            if current < cleared {
+                // `$5D6F`: a cleared class (star) says text +6.
+                self.arena_text(6);
+            } else if self.gold() < u32::from(ROM_ARENA_FEES[current]) {
+                self.arena_text(5);
+            } else if !self.party.iter().any(|m| m.hp > 0) {
+                self.status = "TAKE MONSTERS FIRST.".into();
             } else {
-                let fee = u32::from(ROM_ARENA_FEES[current]);
-                if !self.party.iter().any(|m| m.hp > 0) {
-                    self.status = "TAKE MONSTERS FIRST.".into();
-                } else if self.gold() < fee {
-                    self.status = "NOT ENOUGH GOLD.".into();
-                } else {
-                    self.set_gold(self.gold() - fee);
-                    self.story.set(0xd9ce, current as u8);
-                    self.story.set(0xd9cd, 0);
-                    self.story.set(0xfff1, 0);
-                    self.story.set(0xf781, 0);
-                    self.scene = Scene::Farm;
-                }
+                // `$5DFA`: the class letter goes to `C180`; text +4 asks, then YES/NO.
+                self.set_subject_text(0xc180, CLASS_NAMES[current]);
+                self.arena_text(4);
+                self.story.choice = true;
+                self.story.answer = 0;
+                self.story.set(0xf781, 2);
             }
         }
         self.save_game();

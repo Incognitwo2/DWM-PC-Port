@@ -548,6 +548,10 @@ impl Game {
             self.tick_shop();
             return true;
         }
+        if self.story.enabled && self.scene == Scene::Arena {
+            self.tick_arena();
+            return true;
+        }
         if !self.story.enabled
             || !matches!(self.scene, Scene::Farm)
             || self.story.naming
