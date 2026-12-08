@@ -381,6 +381,7 @@ fn drive(g: &mut Game, bank: usize, pc: u16, keys: &[i32]) -> Vec<usize> {
         } else if g.story.get(dwm_port::story::PICKER) != 0
             || g.library_page().is_some()
             || g.gate_list_page().is_some()
+            || g.story.get(dwm_port::story::EGG_INFO) != 0
         {
             if let Some(id) = g.library_page() {
                 texts.push(LIBRARY + id);
@@ -449,7 +450,7 @@ fn the_egg_service_evaluates_and_blesses_an_egg() {
     g.set_gold(300);
     const A: i32 = 13;
     const DOWN: i32 = 115;
-    let keys = [A, A, DOWN, A, A, DOWN, DOWN, A];
+    let keys = [A, A, A, DOWN, A, A, DOWN, DOWN, A]; // the third closes the egg's INFO page
     let texts = drive(&mut g, 0x0d, 0x6250, &keys);
     // Evaluation: 20 G, the report, then the gender ("A boy?!") and $765.
     for id in [0x755, 0x756, 0x763, 0x765] {

@@ -564,6 +564,15 @@ impl Canvas<'_> {
             return;
         }
         if g.story.pages.is_empty()
+            && g.story.get(crate::story::EGG_INFO) != 0
+            && let Some(m) = g.roster_get(usize::from(g.story.get(crate::story::VAULT_ITEM)))
+        {
+            // `$07:$01`: the INFO page of the egg being evaluated.
+            self.fill(0, 0, 160, 144, PAPER);
+            self.info_page(m);
+            return;
+        }
+        if g.story.pages.is_empty()
             && g.story.get(crate::story::EGG_ACTIVE) != 0
             && self.egg_screen(g)
         {

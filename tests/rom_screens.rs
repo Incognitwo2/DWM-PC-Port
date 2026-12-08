@@ -193,6 +193,9 @@ fn menus_match_the_cartridge_screens() {
     if run("vaultgold") {
         vault_gold_screen(&mut platform);
     }
+    if run("eggint") {
+        egg_info_page(&mut platform);
+    }
     if run("namer") {
         namer_party_list(&mut platform);
     }
@@ -1266,6 +1269,46 @@ fn vault_gold_screen(platform: &mut Platform) {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The egg service's INFO page (`$0A:$6653`) for the first egg against the emulator.
+fn egg_info_page(platform: &mut Platform) {
+    use dwm_port::{
+        game::PartyMonster,
+        story::{EGG_ACTIVE, EGG_INFO, VAULT_ITEM},
+    };
+    let rom = rom_screen(&["eggint", "500"]);
+    let (mut g, _dir) = new_game();
+    g.story.enabled = true;
+    g.party = vec![PartyMonster::from_enemy(1)];
+    g.reserve = (2..=3)
+        .map(|id| {
+            let mut m = PartyMonster::from_enemy(id);
+            m.egg = true;
+            m
+        })
+        .collect();
+    for m in g.party.iter_mut().chain(g.reserve.iter_mut()) {
+        m.level = 12;
+    }
+    name_roster(&mut g);
+    g.story.set(EGG_ACTIVE, 1);
+    g.story.set(EGG_INFO, 1);
+    // The ROM's page shows the first record whatever egg was chosen (its list buffer `C0D8` is
+    // stale in the harness).
+    g.story.set(VAULT_ITEM, 0);
+    render::draw(&mut g, platform);
+    // The harness records have no stats: the digit tiles (`$F0`-`$FF`) are skipped.
+    let mut diffs = compare(
+        &rom,
+        platform,
+        0..18,
+        &[0xf0..=0xff, 0xb0..=0xd3, 0x30..=0x3f],
+    );
+    // The port's species values are wider than the harness' zeros (the tens digit of the stats
+    // and of the level).
+    diffs.retain(|d| d.0 < 16 && d.1 > 1 || d.0 == 16);
+    assert!(diffs.is_empty(), "egg info: {diffs:?}");
 }
 
 /// The egg service's main window, gold box and egg list (`$0A:$6095`) against the emulator;

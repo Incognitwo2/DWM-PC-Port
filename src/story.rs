@@ -384,6 +384,15 @@ impl Game {
             self.gate_list_input(key);
             return true;
         }
+        if self.story.pages.is_empty() && self.story.get(EGG_INFO) != 0 {
+            if matches!(key, 13 | 32 | 122) {
+                self.play_sound(0x59);
+            }
+            if matches!(key, 13 | 32 | 122 | 27 | 120) {
+                self.story.set(EGG_INFO, 0);
+            }
+            return true;
+        }
         if self.story.pages.is_empty() && self.farm_input(key) {
             return true;
         }
@@ -2282,6 +2291,7 @@ impl Game {
         const B_DONE: u8 = 13;
         const ELSE: u8 = 14;
         const CLOSE: u8 = 15;
+        const E_INFO: u8 = 16;
         let say = |g: &mut Self, n: u16| g.story_say(usize::from(base + n));
         let ask = |g: &mut Self, n: u16| {
             g.story_say(usize::from(base + n));
@@ -2355,8 +2365,8 @@ impl Game {
                 } else {
                     self.set_gold(self.gold() - cost);
                     if evaluate {
-                        say(self, 6);
-                        E_STATS
+                        self.story.set(EGG_INFO, 1);
+                        E_INFO
                     } else {
                         if let Some(m) = self.roster_mut(egg) {
                             m.female = !m.female;
@@ -2365,6 +2375,13 @@ impl Game {
                         B_DONE
                     }
                 }
+            }
+            E_INFO => {
+                if self.story.get(EGG_INFO) != 0 {
+                    return false;
+                }
+                say(self, 6);
+                E_STATS
             }
             E_STATS => {
                 if let Some(m) = &monster {
@@ -2984,6 +3001,9 @@ pub const VAULT_ITEM: u16 = 0xf338;
 pub const VAULT_ACTIVE: u16 = 0xf33f;
 /// Native: the egg service is open.
 pub const EGG_ACTIVE: u16 = 0xf345;
+/// Native: 1 while the egg service shows the chosen egg's INFO page (`$0A:$6653`, bank `$07`
+/// entry 1) after the fee; A or B closes it.
+pub const EGG_INFO: u16 = 0xf348;
 /// `CA65`: the Vault's 40 item slots (`0`/`$FF` empty); `CA4E`: its gold.
 pub const VAULT_ITEMS: u16 = 0xca65;
 pub const VAULT_GOLD: u16 = 0xca4e;

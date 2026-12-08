@@ -59,7 +59,7 @@ def frame(b, bank, entry, press=0):
     if not TEXT:
         m[0xC825] = 0
     m[0xDD80] = m[0xDD9A] = 0xFF
-    b.call(bank, entry, budget=5_000_000)
+    b.call(bank, entry, budget=60_000_000)
     # Text states: run the typewriter (ROM0 `$0618`) until it is done.
     for _ in range(400 if TEXT else 0):
         if not m[0xC825]:
@@ -461,7 +461,46 @@ def vaultgold(stored, presses=()):
     return screen(b)
 
 
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'vault': (vault, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1)}
+def eggint(gold, presses=()):
+    """The egg service's INFO page (`$0A:$6653`, state `$0D`) for the first egg of three records
+    (two of them eggs), after EVALUATE, the egg and YES; the typewriter is skipped after the
+    questions (it stalls the later states)."""
+    global TEXT
+    TEXT = True
+    b = battle.setup([1, 2, 3], [1])
+    b.far_stubs = {}
+    b.g.hooks[0x3473] = b._ret
+    log_texts(b)
+    m = b.g.mem
+    tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
+    m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
+    m[0xFF40] = 0x93
+    set_gold(m, gold)
+    for i in range(3):
+        m[0xCB0C + 0x95 * i] = 12
+    set_names(m, 3)
+    for i in (1, 2):
+        m[0xCAC1 + 0x95 * i + 0x63] = 1
+    m[0xC8F0], m[0xC8F1] = 0x80, 0x07
+    run_menu(b, 7, 0x0A, 0x6095, (), frames=80)
+
+    def go(bit, n):
+        for _ in range(2 if bit == 0 else 1):
+            frame(b, 0x0A, 0x6095, BUTTONS[bit] if bit != 8 else 0)
+        for _ in range(n):
+            frame(b, 0x0A, 0x6095)
+
+    for bit, n in [(8, 16), (0, 16), (8, 16), (8, 16), (0, 16), (8, 16), (8, 16)]:
+        go(bit, n)
+    TEXT = False
+    for bit, n in [(0, 16), (8, 16), (0, 16), (8, 16), (8, 16)]:
+        go(bit, n)
+    for _ in range(180):
+        frame(b, 0x0A, 0x6095)
+    return screen(b)
+
+
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'vault': (vault, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1), 'eggint': (eggint, 1)}
 
 
 def main():
