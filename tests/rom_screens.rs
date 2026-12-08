@@ -743,9 +743,7 @@ fn shop_names(platform: &mut Platform) {
                         shown.ink[(5 + 2 * i) * 8 + y][24 + x] = rom.ink[i * 8 + y][x];
                     }
                 }
-                for c in 3..12 {
-                    shown.tiles[5 + 2 * i][c] = 1;
-                }
+                shown.tiles[5 + 2 * i][3..12].fill(1);
             }
             let diffs = compare(&shown, platform, 5..13, &[]);
             if !diffs.is_empty() {
