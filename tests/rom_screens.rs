@@ -199,6 +199,9 @@ fn menus_match_the_cartridge_screens() {
     if run("librarypage") {
         library_pages(&mut platform);
     }
+    if run("vault") {
+        vault_screens(&mut platform);
+    }
     if run("names") {
         shop_names(&mut platform);
     }
@@ -1047,6 +1050,71 @@ fn library_pages(platform: &mut Platform) {
         let diffs = compare(&typed, platform, 0..11, &[]);
         if !diffs.is_empty() {
             failures.push(format!("library page text {shown}: {diffs:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The Vault's pickers (`$09:$4EF9`) against the emulator: windows, gold, cursors, page digit and
+/// quantity box (the typed labels and names are compared separately from a fresh typer).
+fn vault_screens(platform: &mut Platform) {
+    use dwm_port::story::{
+        MENU_STATE, PICKER, PICKER_ARG, PICKER_CURSOR, PICKER_MAX as PICKER_MAX_BYTE,
+        PICKER_VALUE as PICKER_VALUE_BYTE, VAULT_ACTIVE, VAULT_ITEM, VAULT_MODE, picker,
+    };
+    let bag = [1usize, 2, 2, 3, 4, 5, 6, 7];
+    // (ROM presses, port state, picker kind, cursor, quantity)
+    let cases: [(&[usize], u8, u8, u8, u32); 7] = [
+        (&[], 2, picker::CHOICES, 0, 0),
+        (&[7], 2, picker::CHOICES, 1, 0),
+        (&[0, 0], 4, picker::CHOICES, 0, 0),
+        (&[0, 0, 0, 0, 0, 0], 6, picker::BAG_ITEMS, 0, 0),
+        (&[0, 0, 0, 0, 0, 0, 7], 6, picker::BAG_ITEMS, 1, 0),
+        (&[0, 0, 0, 0, 0, 0, 4], 6, picker::BAG_ITEMS, 4, 0),
+        (&[0, 0, 0, 0, 0, 0, 0, 8, 8], 7, picker::NUMBER, 0, 1),
+    ];
+    let mut failures = Vec::new();
+    for (presses, state, kind, cursor, quantity) in cases {
+        let mut args = vec!["vault".to_string(), bag.len().to_string()];
+        args.extend(bag.iter().map(|b| b.to_string()));
+        args.extend(presses.iter().map(|b| b.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.story.enabled = true;
+        g.bag = bag.to_vec();
+        g.set_gold(1234);
+        g.story.set(VAULT_ACTIVE, 1);
+        g.story.set(VAULT_MODE, 0);
+        g.story.set(MENU_STATE, state);
+        g.story.set(PICKER, kind);
+        g.story.set(PICKER_ARG, if state == 2 { 0 } else { 1 });
+        g.story.set(PICKER_CURSOR, cursor);
+        if state == 7 {
+            g.story.set(VAULT_ITEM, 1);
+            g.story.set(PICKER_MAX_BYTE, 1);
+            g.story.set(PICKER_VALUE_BYTE, quantity as u8);
+        }
+        g.story.frame |= 16;
+        render::draw(&mut g, platform);
+        let diffs = compare(&rom, platform, 0..13, &[0x80..=0x9f, 0xa0..=0xaf]);
+        if !diffs.is_empty() {
+            failures.push(format!("vault {presses:?}: {diffs:?}"));
+        }
+        // The labels, typed from a fresh typer (string group 2, ids `$0B` / `$0C`).
+        let id = if state == 2 { "11" } else { "12" };
+        let typed = rom_screen(&["names", "2", "12", id]);
+        let rows: Vec<_> = (0..3).map(|r| (1 + 2 * r, 2, 4, 0)).collect();
+        let mut labels = typed_names(&typed, &[]);
+        for (r, &(row, column, tiles, _)) in rows.iter().enumerate() {
+            for y in 0..8 {
+                labels.ink[row * 8 + y][column * 8..(column + tiles) * 8]
+                    .copy_from_slice(&typed.ink[y][r * 32..r * 32 + tiles * 8]);
+            }
+            labels.tiles[row][column..column + tiles].fill(1);
+        }
+        let diffs = compare(&labels, platform, 0..7, &[]);
+        if !diffs.is_empty() {
+            failures.push(format!("vault labels {presses:?}: {diffs:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

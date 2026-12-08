@@ -101,6 +101,8 @@ def emit(rom, destination):
     # Screen letter sheets: $07 menus load $2E:$0D at $9000 (tiles $00+),
     # the bank $09 shop $2E:$0E at $8800 (tiles $80+, letters from $A4).
     out.append('pub static ROM_FIELD_MENU_LETTERS: &[u8] = '+asset('field-menu-letters.2bpp',decode_stream(rom,0x2e,0x0d))+';')
+    # The Vault ($09:$4EF9) loads $2E:$0F at $8800.
+    out.append('pub static ROM_VAULT_LETTERS: &[u8] = '+asset('vault-letters.2bpp',decode_stream(rom,0x2e,0x0f))+';')
     out.append('pub static ROM_SHOP_LETTERS: &[u8] = '+asset('shop-letters.2bpp',decode_stream(rom,0x2e,0x0e))+';')
     # The farm menu ($12:$442D) loads $2E:$10 at $8800; its letters A C D F H I
     # K L R T U W O N, the monster and egg icons and X sit at $90-$A2.
@@ -123,7 +125,7 @@ def emit(rom, destination):
                          (9,0x6EFA),(9,0x6F1F),(9,0x6F3C),(9,0x6F7D),(9,0x7033),(9,0x7044),
                          (0x12,0x710C),(0x12,0x71AA),(0x12,0x71F4),(0x12,0x759A),(0x12,0x7B42),
                          (0x12,0x7B6C),(0x12,0x6F54),(0x12,0x7768),(0x12,0x77CD),(0x12,0x78AB),
-                         (9,0x7CA5),(9,0x7DC9),(9,0x6EB0),(9,0x6CDE),(0x12,0x78D0),(0x12,0x7935),(0xA,0x7463),(0xA,0x7757),(0xA,0x70C5),(0,0x2E07)]:
+                         (9,0x7CA5),(9,0x7DC9),(9,0x6EB0),(9,0x6CDE),(0x12,0x78D0),(0x12,0x7935),(9,0x7838),(9,0x7153),(9,0x71CA),(9,0x71E7),(0xA,0x7463),(0xA,0x7757),(0xA,0x70C5),(0,0x2E07)]:
         at=bank*0x4000+address-0x4000 if bank else address
         target=rom[at]|rom[at+1]<<8;at+=2;rows=[[]]
         while rom[at]!=0xd9:

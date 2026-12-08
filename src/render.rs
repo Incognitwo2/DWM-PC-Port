@@ -554,6 +554,12 @@ impl Canvas<'_> {
             return;
         }
         if g.story.pages.is_empty()
+            && g.story.get(crate::story::VAULT_ACTIVE) != 0
+            && self.vault_screen(g)
+        {
+            return;
+        }
+        if g.story.pages.is_empty()
             && let Some(prompt) = g.picker_prompt()
         {
             // The service menus' list beside their question, in the text
@@ -2249,6 +2255,77 @@ impl Canvas<'_> {
                 self.ui_text(8, 112 + row as i32 * 16, line);
             }
         }
+    }
+    /// The Vault's pickers (`$09:$4EF9`): the label window `$7838` (bank `$41` group 2 ids `$0B`
+    /// and `$0C`: three four-tile labels), the carried gold in `$6F1F`, the item list `$7153`
+    /// (four names of group 8 a page, page digit and `$E7` in the border) and the quantity
+    /// window `$7044` (two digits, `$E5`, the most). Returns false for the screens not yet
+    /// drawn from the ROM (the gold amount).
+    fn vault_screen(&mut self, g: &Game) -> bool {
+        use crate::story::{MENU_STATE, PICKER_CURSOR, picker};
+        let state = g.story.get(MENU_STATE);
+        if !matches!(state, 2 | 4 | 6 | 7) {
+            return false;
+        }
+        let cursor = usize::from(g.story.get(PICKER_CURSOR));
+        self.fill(0, 0, 160, 104, self.ui_color(1));
+        self.rom_window(9, 0x7838, LetterSheet::Field);
+        self.rom_window(9, 0x6f1f, LetterSheet::Field);
+        let labels = if state == 2 {
+            picker::LISTS[0]
+        } else {
+            picker::LISTS[1]
+        };
+        for (row, label) in labels.iter().enumerate() {
+            self.ui_text(16, 8 + row as i32 * 16, label);
+        }
+        let gold = format!("{}", g.gold());
+        self.window_digits((19 - gold.len() as i32) * 8, 8, &gold);
+        // The kind's own cursor dims once an item list is open.
+        let (kind_row, kind_tile) = match state {
+            2 | 4 => (cursor, 0xe8),
+            _ => (0, 0xe9),
+        };
+        self.ui_tile(
+            8,
+            8 + kind_row as i32 * 16,
+            ROM_WINDOW_TILES,
+            kind_tile - 0xd0,
+        );
+        if state >= 6 {
+            self.rom_window(9, 0x7153, LetterSheet::Field);
+            let options = g.picker_items();
+            let at = if state == 6 {
+                cursor
+            } else {
+                // The quantity box has the picked item's row dimmed.
+                let picked = usize::from(g.story.get(crate::story::VAULT_ITEM));
+                options
+                    .iter()
+                    .position(|&(id, _)| id == picked)
+                    .unwrap_or(0)
+            };
+            let page = at / 4;
+            for (row, (id, _)) in options.iter().skip(page * 4).take(4).enumerate() {
+                let name = ITEMS.get(*id).map_or("?", |i| i.name);
+                self.ui_text(80, 32 + row as i32 * 16, truncate(name, 9));
+            }
+            if options.len() > 4 {
+                self.fill(136, 88, 16, 8, self.ui_color(1));
+                self.window_digits(136, 88, &format!("{}", page + 1));
+                self.ui_tile(144, 88, ROM_WINDOW_TILES, 0xe7 - 0xd0);
+            }
+            let tile = if state == 6 { 0xe8 } else { 0xe9 };
+            self.ui_tile(72, 32 + (at % 4) as i32 * 16, ROM_WINDOW_TILES, tile - 0xd0);
+        }
+        if state == 7 {
+            let (value, _, _) = g.picker_number();
+            self.rom_window(9, 0x7044, LetterSheet::Field);
+            self.window_digits(8, 88, &format!("{value:02}"));
+            let most = format!("{}", g.picker_most());
+            self.window_digits((6 - most.len() as i32) * 8, 88, &most);
+        }
+        true
     }
     /// The Library's lists (`$12:$6061`): the families' window `$78D0` (five a page, names typed
     /// from bank `$41` string group 4, cursor `$E8` or, once a family is chosen, `$E9`), the

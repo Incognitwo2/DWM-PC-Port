@@ -1915,6 +1915,19 @@ impl Game {
         }
     }
     /// The entered number, its digit count and the selected digit.
+    /// The Vault's item list: distinct items with counts, from the Vault when taking out and
+    /// from the bag when storing.
+    pub fn picker_items(&self) -> Vec<(usize, usize)> {
+        if self.story.get(VAULT_MODE) == 1 {
+            grouped(&self.vault_items())
+        } else {
+            grouped(&self.bag)
+        }
+    }
+    /// The open number picker's largest value.
+    pub fn picker_most(&self) -> u32 {
+        self.word24(PICKER_MAX)
+    }
     pub fn picker_number(&self) -> (u32, u8, u8) {
         let digits = self.word24(PICKER_MAX).max(1).to_string().len() as u8;
         (
@@ -1966,9 +1979,17 @@ impl Game {
         }
         let count = self.picker_options().len() as u8;
         let cursor = self.story.get(PICKER_CURSOR);
+        let per_page = if matches!(
+            self.story.get(PICKER),
+            picker::BAG_ITEMS | picker::VAULT_ITEMS
+        ) {
+            4
+        } else {
+            5
+        };
         if matches!(
             self.story.get(PICKER),
-            picker::FAMILIES | picker::FAMILY_SPECIES
+            picker::FAMILIES | picker::FAMILY_SPECIES | picker::BAG_ITEMS | picker::VAULT_ITEMS
         ) && count > 0
             && matches!(
                 key,
@@ -1978,9 +1999,9 @@ impl Game {
             // `$12:$62CE`/`$4241`: five rows a page; Up/Down wrap within the page, Left/Right
             // turn pages (wrapping) and keep the row when the new page has it.
             let (count, cursor) = (usize::from(count), usize::from(cursor));
-            let pages = count.div_ceil(5);
-            let (mut page, mut row) = (cursor / 5, cursor % 5);
-            let rows = |page: usize| (count - page * 5).min(5);
+            let pages = count.div_ceil(per_page);
+            let (mut page, mut row) = (cursor / per_page, cursor % per_page);
+            let rows = |page: usize| (count - page * per_page).min(per_page);
             match key {
                 1073741906 | 119 => row = (row + rows(page) - 1) % rows(page),
                 1073741905 | 115 => row = (row + 1) % rows(page),
@@ -1993,7 +2014,7 @@ impl Game {
                     row = row.min(rows(page) - 1);
                 }
             }
-            self.story.set(PICKER_CURSOR, (page * 5 + row) as u8);
+            self.story.set(PICKER_CURSOR, (page * per_page + row) as u8);
             return;
         }
         match key {
@@ -2407,6 +2428,7 @@ impl Game {
         const CLOSE: u8 = 11;
         const GOLD_AMOUNT: u8 = 12;
         let say = |g: &mut Self, n: u16| g.story_say(usize::from(base + n));
+        self.story.set(VAULT_ACTIVE, 1);
         let result = self.story.get(PICKER_RESULT);
         let take = self.story.get(VAULT_MODE) == 1;
         let state = match self.story.get(MENU_STATE) {
@@ -2562,6 +2584,7 @@ impl Game {
             }
             _ => {
                 self.story.set(MENU_STATE, 0);
+                self.story.set(VAULT_ACTIVE, 0);
                 return true;
             }
         };
@@ -2848,11 +2871,11 @@ pub mod picker {
     /// A number from 1 (or 0) to [`super::PICKER_MAX`], digit by digit
     /// (`$434A`): up/down change the digit, left/right move between digits.
     pub const NUMBER: u8 = 5;
-    /// The Vault's windows `$501B` and `$50B0`. Their labels are the port's;
-    /// the ROM draws them from window tiles.
+    /// The Vault's windows `$501B` and `$50B0`: bank `$41` string group 2, ids `$0B` and `$0C`
+    /// (three four-tile labels each). Egg service: the port's labels.
     pub const LISTS: [&[&str]; 3] = [
-        &["STORE", "TAKE OUT", "QUIT"],
-        &["ITEMS", "GOLD"],
+        &["PUT", "TAKE", "EXIT"],
+        &["ITEM", "GOLD", "EXIT"],
         // `$0A:$6186`: the egg service's window.
         &["EVALUATE", "BLESS", "QUIT"],
     ];
@@ -2907,6 +2930,8 @@ pub const GATE_LIST_NAMES: [&str; 16] = [
 /// Native: Vault direction (0 store, 1 take out) and the item picked.
 pub const VAULT_MODE: u16 = 0xf337;
 pub const VAULT_ITEM: u16 = 0xf338;
+/// Native: the Vault menu is open (its pickers draw the ROM's windows).
+pub const VAULT_ACTIVE: u16 = 0xf33f;
 /// `CA65`: the Vault's 40 item slots (`0`/`$FF` empty); `CA4E`: its gold.
 pub const VAULT_ITEMS: u16 = 0xca65;
 pub const VAULT_GOLD: u16 = 0xca4e;
