@@ -411,7 +411,32 @@ def name_tiles(group, tiles, presses=()):
 
 
 # name -> (function, number of leading scenario arguments before the presses)
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'vault': (vault, 1), 'eggsvc': (eggsvc, 3)}
+def namer(count, presses=()):
+    """Menu 9, the Monster Namer (`$12:$6842`): the party list, then "Are you sure?"."""
+    global TEXT
+    TEXT = True
+    b = battle.setup([1, 101, 11][:count], [1])
+    b.far_stubs = {}
+    b.g.hooks[0x3473] = b._ret
+    log_texts(b)
+    m = b.g.mem
+    tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
+    m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
+    m[0xFF40] = 0x93
+    set_names(m, count)
+    for i in range(count):
+        m[0xCB0C + 0x95 * i] = 12
+    m[0xC8F0], m[0xC8F1] = 0x40, 0x07
+    run_menu(b, 9, 0x12, 0x6842, (), frames=80)
+    for bit in presses:
+        for _ in range(2 if bit == 0 else 1):
+            frame(b, 0x12, 0x6842, 0 if bit == 8 else BUTTONS[bit])
+        for _ in range(200):
+            frame(b, 0x12, 0x6842)
+    return settled(b, 0x12, 0x6842)
+
+
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'vault': (vault, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1)}
 
 
 def main():

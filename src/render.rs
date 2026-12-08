@@ -589,6 +589,18 @@ impl Canvas<'_> {
             }
             let options = g.picker_options();
             let cursor = usize::from(g.story.get(crate::story::PICKER_CURSOR));
+            if g.story.get(crate::story::PICKER) == crate::story::picker::PARTY {
+                // `$12:$724E`: the party window, three slots of a four-tile name.
+                self.rom_window(0x12, 0x724e, LetterSheet::Farm);
+                for (row, line) in options.iter().enumerate().take(3) {
+                    let y = 24 + row as i32 * 16;
+                    self.ui_text(16, y, truncate(line, 4));
+                    if row == cursor {
+                        self.ui_tile(8, y, ROM_WINDOW_TILES, 0x18);
+                    }
+                }
+                return;
+            }
             let top = cursor.saturating_sub(4);
             let shown = options.len().clamp(1, 5) as i32;
             self.window(0, 0, 12, shown * 2 + 2);

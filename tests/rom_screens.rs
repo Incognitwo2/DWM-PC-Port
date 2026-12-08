@@ -190,6 +190,9 @@ fn menus_match_the_cartridge_screens() {
     if run("hatch") {
         hatch_menu(&mut platform);
     }
+    if run("namer") {
+        namer_party_list(&mut platform);
+    }
     if run("gates") {
         gate_list(&mut platform);
     }
@@ -914,6 +917,52 @@ fn typed_names(typed: &RomScreen, rows: &[(usize, usize, usize, usize)]) -> RomS
         shown.tiles[row][column..column + tiles].fill(1);
     }
     shown
+}
+
+/// The Monster Namer's party list (`$12:$724E`) against the emulator.
+fn namer_party_list(platform: &mut Platform) {
+    use dwm_port::{
+        game::PartyMonster,
+        input::{DOWN, UP},
+        story::{PICKER, PICKER_CURSOR, PICKER_PROMPT, picker},
+    };
+    let mut failures = Vec::new();
+    for (count, presses) in [
+        (3usize, vec![]),
+        (3, vec![7]),
+        (3, vec![7, 7]),
+        (2, vec![]),
+        (3, vec![6]),
+    ] {
+        let mut args = vec!["namer".to_string(), count.to_string()];
+        args.extend(presses.iter().map(|k| k.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.story.enabled = true;
+        g.party = [1, 101, 11][..count]
+            .iter()
+            .map(|&i| PartyMonster::from_enemy(i))
+            .collect();
+        name_roster(&mut g);
+        g.story.set(PICKER, picker::PARTY);
+        g.story.set(PICKER_PROMPT, 0x86);
+        g.story.set(PICKER_PROMPT + 1, 0x06);
+        g.story.set(PICKER_CURSOR, 0);
+        for &k in &presses {
+            g.handle_key(if k == 7 { DOWN } else { UP });
+        }
+        g.story.frame |= 16;
+        render::draw(&mut g, platform);
+        // Rows 13-17 hold the text window, compared by its own tests.
+        // The third slot's name (`$88`-`$8B`) is skipped: with two monsters the ROM still types
+        // the empty slot's record, and with three the harness' typer shows "Plil" for the
+        // stored bytes "Pill" (the first two names match).
+        let diffs = compare(&rom, platform, 0..12, &[0x40..=0x43, 0x88..=0x8b]);
+        if !diffs.is_empty() {
+            failures.push(format!("namer {count} {presses:?}: {diffs:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// The Library's family and species lists (`$12:$6061`) against the emulator: the windows, the
