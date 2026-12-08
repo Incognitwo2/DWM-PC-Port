@@ -190,6 +190,9 @@ fn menus_match_the_cartridge_screens() {
     if run("hatch") {
         hatch_menu(&mut platform);
     }
+    if run("gates") {
+        gate_list(&mut platform);
+    }
     if run("names") {
         shop_names(&mut platform);
     }
@@ -766,6 +769,75 @@ fn shop_names(platform: &mut Platform) {
             if !diffs.is_empty() {
                 failures.push(format!("stock {screen}/{room:?} page {page}: {diffs:?}"));
             }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The Travelers' Gates list (`$04` menu 13, `$09:$5F24`): the window, the gate name pictures and
+/// the `$E7` marker against the emulator; the bosses' names (which the harness types wrongly, see
+/// `shop_names`) against the typer's own output.
+fn gate_list(platform: &mut Platform) {
+    use dwm_port::input::RIGHT;
+    let mut failures = Vec::new();
+    let all: Vec<usize> = std::iter::once(0).chain(0x30..=0x37).collect();
+    // (flags that list gates, flags that show bosses, Right presses)
+    let cases: [(Vec<usize>, Vec<usize>, usize); 5] = [
+        (vec![0x30], vec![], 0),
+        (all.clone(), vec![], 0),
+        (all.clone(), vec![0x10, 0x11, 0x12, 0x13], 0),
+        (all.clone(), vec![0x10, 0x11], 1),
+        (all.clone(), vec![], 1),
+    ];
+    for (n, (list, bosses, rights)) in cases.iter().enumerate() {
+        let presses = vec![4; *rights];
+        let mut args = vec!["gates".to_string(), (list.len() + bosses.len()).to_string()];
+        args.extend(list.iter().chain(bosses).map(|f| f.to_string()));
+        args.extend(presses.iter().map(|b| b.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.story.enabled = true;
+        for &f in list.iter().chain(bosses) {
+            g.story.set_flag(f as u16, true);
+        }
+        g.story.set(dwm_port::story::GATE_LIST_PAGE, 1);
+        for _ in &presses {
+            g.handle_key(RIGHT);
+        }
+        render::draw(&mut g, platform);
+        // Boss name tiles in the ROM harness are skipped here and checked below.
+        let diffs = compare(&rom, platform, 0..18, &[0x88..=0xcf]);
+        if !diffs.is_empty() {
+            failures.push(format!("gates case {n}: {diffs:?}"));
+        }
+        // The shown bosses' names (`$6004`: string group 5, id = the species) against the typer.
+        let page = g.gate_list().into_iter().skip(rights * 8).take(8);
+        let bosses: Vec<(usize, usize)> = page
+            .enumerate()
+            .filter_map(|(row, (_, boss))| boss.map(|id| (row, id)))
+            .collect();
+        if bosses.is_empty() {
+            continue;
+        }
+        let mut args = vec!["names".to_string(), "5".into(), "9".into()];
+        args.extend(bosses.iter().map(|(_, id)| id.to_string()));
+        let typed = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut shown = RomScreen {
+            ink: vec![vec![false; 160]; 144],
+            tiles: vec![vec![0; 20]; 18],
+            texts: vec![],
+            buffers: vec![],
+        };
+        for (i, (row, _)) in bosses.iter().enumerate() {
+            for y in 0..8 {
+                shown.ink[(1 + 2 * row) * 8 + y][80..152]
+                    .copy_from_slice(&typed.ink[i * 8 + y][..72]);
+            }
+            shown.tiles[1 + 2 * row][10..19].fill(1);
+        }
+        let diffs = compare(&shown, platform, 1..16, &[]);
+        if !diffs.is_empty() {
+            failures.push(format!("gates case {n} bosses: {diffs:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

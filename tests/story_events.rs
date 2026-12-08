@@ -540,7 +540,11 @@ fn the_gate_list_shows_open_gates_and_cleared_bosses_over_two_pages() {
     }
     // Villager's boss is shown once its flag (`$607E` entry 1) is set.
     g.story.set_flag(0x11, true);
-    let gates = g.gate_list();
+    let gates: Vec<_> = g
+        .gate_list()
+        .into_iter()
+        .map(|(i, boss)| (dwm_port::story::GATE_LIST_NAMES[i], boss))
+        .collect();
     assert_eq!(gates.len(), 11);
     assert_eq!(gates[0].0, "BEGINNING");
     assert_eq!(gates[1], ("VILLAGER", Some(28)));

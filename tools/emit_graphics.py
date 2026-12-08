@@ -95,6 +95,8 @@ def emit(rom, destination):
     colors=palette(rom,word(rom,0x17,0x51F5+13*2),16)
     out.append('pub static ROM_MAZE_COLORS: [[u8;3];16] = ['+','.join('['+','.join(map(str,c))+']' for c in colors)+'];')
     out.append('pub static ROM_TEXT_FONT: &[u8] = '+asset('text-font.2bpp',rom[0x4f*0x4000+16:0x4f*0x4000+16+4096])+';')
+    # `$09:$5FE4`: the Travelers' Gates list shows each gate's name as nine tiles (bank `$56`, resources `$0F`-`$1E`).
+    out.append('pub static ROM_GATE_NAME_TILES: &[u8] = '+asset('gate-names.2bpp',b''.join(bytes(decode_stream(rom,0x56,0x0f+g)) for g in range(16)))+';')
     out.append('pub static ROM_WINDOW_TILES: &[u8] = '+asset('window-tiles.2bpp',decode_stream(rom,0x2e,0))+';')
     # Screen letter sheets: $07 menus load $2E:$0D at $9000 (tiles $00+),
     # the bank $09 shop $2E:$0E at $8800 (tiles $80+, letters from $A4).
@@ -119,7 +121,7 @@ def emit(rom, destination):
                          (9,0x6EFA),(9,0x6F1F),(9,0x6F3C),(9,0x6F7D),(9,0x7033),(9,0x7044),
                          (0x12,0x710C),(0x12,0x71AA),(0x12,0x71F4),(0x12,0x759A),(0x12,0x7B42),
                          (0x12,0x7B6C),(0x12,0x6F54),(0x12,0x7768),(0x12,0x77CD),(0x12,0x78AB),
-                         (9,0x7CA5),(9,0x7DC9),(9,0x6EB0),(0xA,0x7463),(0xA,0x7757),(0xA,0x70C5),(0,0x2E07)]:
+                         (9,0x7CA5),(9,0x7DC9),(9,0x6EB0),(9,0x6CDE),(0xA,0x7463),(0xA,0x7757),(0xA,0x70C5),(0,0x2E07)]:
         at=bank*0x4000+address-0x4000 if bank else address
         target=rom[at]|rom[at+1]<<8;at+=2;rows=[[]]
         while rom[at]!=0xd9:

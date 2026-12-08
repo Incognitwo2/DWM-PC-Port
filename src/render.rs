@@ -481,22 +481,29 @@ impl Canvas<'_> {
         if g.story.pages.is_empty()
             && let Some(page) = g.gate_list_page()
         {
-            // `$09:$5F24`: eight gates a page, each name followed by its
-            // boss's species name once cleared (`$6004`: bank `$41` string
-            // group 5; group 2 entry `$6F`, an empty string, otherwise), and
-            // a `$E7` marker whenever more than eight gates are listed. The
-            // ROM's 9-tile strip shows up to nine letters; 8-pixel text fits 7.
+            // `$09:$5F24`: the full-screen window `$6CDE`, eight gates a page; row 2n + 1 holds the
+            // gate's name picture (nine tiles of bank `$56` resource `$0F` + gate, `$5FE4`) from
+            // column 1 and its boss's species name (`$6004`: bank `$41` string group 5; group 2
+            // entry `$6F`, an empty string, otherwise) from column 10, and a `$E7` marker when
+            // more than eight gates are listed.
             let gates = g.gate_list();
-            self.window(0, 0, 20, 18);
-            for (row, (name, boss)) in gates.iter().skip(page * 8).take(8).enumerate() {
+            self.fill(0, 136, 160, 8, self.ui_color(1));
+            self.rom_window(9, 0x6cde, LetterSheet::Field);
+            for (row, (index, boss)) in gates.iter().skip(page * 8).take(8).enumerate() {
                 let y = 8 + row as i32 * 16;
-                self.ui_text(8, y, format!("{name}:"));
+                for t in 0..9 {
+                    self.ui_tile(8 + t as i32 * 8, y, ROM_GATE_NAME_TILES, index * 9 + t);
+                }
                 if let Some(id) = *boss {
-                    self.ui_text(96, y, truncate(species(id).name, 7));
+                    self.ui_text(80, y, truncate(species(id).name, 9));
                 }
             }
             if gates.len() > 8 {
-                self.ui_text(144, 136, ">");
+                // `$5F44`: `$E7` at tilemap offset `$0212`, column 18 of row 16, and the page
+                // digit before it (`$43C0`); both replace the border's tiles.
+                self.fill(136, 128, 16, 8, self.ui_color(1));
+                self.window_digits(136, 128, &format!("{}", page + 1));
+                self.ui_tile(144, 128, ROM_WINDOW_TILES, 0xe7 - 0xd0);
             }
             return;
         }

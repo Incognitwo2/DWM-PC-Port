@@ -2084,14 +2084,14 @@ impl Game {
     }
     /// `$09:$604D`: the Travelers' Gates whose list flag is set, in ROM
     /// order, each with its boss once its own flag is set (`$6004`).
-    pub fn gate_list(&self) -> Vec<(&'static str, Option<usize>)> {
+    pub fn gate_list(&self) -> Vec<(usize, Option<usize>)> {
         ROM_GATE_LIST
             .iter()
-            .zip(GATE_LIST_NAMES)
-            .filter(|(g, _)| self.story.flag(u16::from(g[0])))
-            .map(|(g, name)| {
+            .enumerate()
+            .filter(|(_, g)| self.story.flag(u16::from(g[0])))
+            .map(|(index, g)| {
                 (
-                    name,
+                    index,
                     self.story
                         .flag(u16::from(g[1]))
                         .then_some(usize::from(g[2])),

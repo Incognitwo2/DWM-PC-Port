@@ -280,6 +280,19 @@ def shop_sell(gold, presses=()):
     return shop(gold, presses, SELL_BAG)
 
 
+def gates(count, presses=()):
+    """The Travelers' Gates list (`$09:$5ECA`, menu 13) with the first COUNT arguments' flags set (`D99B` bit
+    array, most significant bit first); the presses are joypad bits as for the other menus."""
+    b = boot()
+    m = b.g.mem
+    flags, presses = presses[:count], presses[count:]
+    for flag in flags:
+        m[0xD99B + (flag >> 3)] |= 0x80 >> (flag & 7)
+    log_texts(b)
+    run_menu(b, 13, 9, 0x5ECA, presses, frames=30)
+    return screen(b)
+
+
 def name_tiles(group, tiles, presses=()):
     """The ROM's text typer (`$09:$412F`, as `$47E7` calls it) for each string id: `tiles` tiles
     of ink, 8 rows each. Output is the same 160 + 18 line frame, so only the ink rows are used:
@@ -305,7 +318,7 @@ def name_tiles(group, tiles, presses=()):
 
 
 # name -> (function, number of leading scenario arguments before the presses)
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2)}
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1)}
 
 
 def main():
