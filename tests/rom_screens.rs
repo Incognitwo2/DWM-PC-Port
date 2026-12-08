@@ -806,7 +806,7 @@ fn gate_list(platform: &mut Platform) {
         }
         render::draw(&mut g, platform);
         // Boss name tiles in the ROM harness are skipped here and checked below.
-        let diffs = compare(&rom, platform, 0..18, &[0x88..=0xcf]);
+        let diffs = compare(&rom, platform, 0..18, &[0x88..=0x9f, 0xa0..=0xcf]);
         if !diffs.is_empty() {
             failures.push(format!("gates case {n}: {diffs:?}"));
         }
