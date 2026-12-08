@@ -193,6 +193,9 @@ fn menus_match_the_cartridge_screens() {
     if run("gates") {
         gate_list(&mut platform);
     }
+    if run("library") {
+        library_lists(&mut platform);
+    }
     if run("names") {
         shop_names(&mut platform);
     }
@@ -838,6 +841,141 @@ fn gate_list(platform: &mut Platform) {
         let diffs = compare(&shown, platform, 1..16, &[]);
         if !diffs.is_empty() {
             failures.push(format!("gates case {n} bosses: {diffs:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A screen holding the typer's names where the lists put them: `rows` are (tile row, first
+/// column, tiles, typed ink block index) into `typed`.
+fn typed_names(typed: &RomScreen, rows: &[(usize, usize, usize, usize)]) -> RomScreen {
+    let mut shown = RomScreen {
+        ink: vec![vec![false; 160]; 144],
+        tiles: vec![vec![0; 20]; 18],
+        texts: vec![],
+        buffers: vec![],
+    };
+    for &(row, column, tiles, block) in rows {
+        for y in 0..8 {
+            shown.ink[row * 8 + y][column * 8..(column + tiles) * 8]
+                .copy_from_slice(&typed.ink[block * 8 + y][..tiles * 8]);
+        }
+        shown.tiles[row][column..column + tiles].fill(1);
+    }
+    shown
+}
+
+/// The Library's family and species lists (`$12:$6061`) against the emulator: the windows, the
+/// cursor, the page digit and `$E7`; the names (which the harness types wrongly) against the
+/// typer's own output.
+fn library_lists(platform: &mut Platform) {
+    use dwm_port::{
+        input::{DOWN, LEFT, RIGHT, UP},
+        story::{PICKER, PICKER_ARG, PICKER_CURSOR, picker},
+    };
+    let mut failures = Vec::new();
+    // (owned species, presses: joypad bits 7 Down, 6 Up, 4 Right, 5 Left)
+    let cases: [(&[usize], &[usize]); 13] = [
+        (&[1, 2], &[]),
+        (&[1, 2], &[7]),
+        (&[1, 2], &[6]),
+        (&[1, 2], &[4]),
+        (&[1, 2], &[4, 7]),
+        (&[1, 2, 21], &[7, 7]),
+        (&[1, 2, 3, 4, 5, 6, 7], &[]),
+        (&[], &[]),
+        // A on a family opens its species (state injected; the flow is in tests/story_events.rs).
+        (&[1, 2], &[0]),
+        (&[1, 2], &[0, 7]),
+        (&[1, 2, 3, 4, 5, 6, 7], &[0]),
+        (&[1, 2, 3, 4, 5, 6, 7], &[0, 6]),
+        (&[1, 2, 3, 4, 5, 6, 7], &[0, 4]),
+    ];
+    for (owned, presses) in cases {
+        let mut args = vec!["library".to_string(), owned.len().to_string()];
+        args.extend(owned.iter().map(|o| o.to_string()));
+        args.extend(presses.iter().map(|b| b.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.story.enabled = true;
+        g.caught_species = [false; 221];
+        for &o in owned {
+            g.caught_species[o] = true;
+        }
+        g.story.set(PICKER, picker::FAMILIES);
+        g.story.set(PICKER_CURSOR, 0);
+        for &bit in presses {
+            if bit == 0 {
+                let family = g.story.get(PICKER_CURSOR);
+                g.story.set(PICKER, picker::FAMILY_SPECIES);
+                g.story.set(PICKER_ARG, family);
+                g.story.set(PICKER_CURSOR, 0);
+                continue;
+            }
+            g.handle_key(match bit {
+                7 => DOWN,
+                6 => UP,
+                4 => RIGHT,
+                _ => LEFT,
+            });
+        }
+        g.story.frame |= 16;
+        render::draw(&mut g, platform);
+        let diffs = compare(&rom, platform, 0..18, &[0x67..=0x7f, 0x80..=0xac]);
+        if !diffs.is_empty() {
+            failures.push(format!("library {owned:?} {presses:?}: {diffs:?}"));
+        }
+        // Names: the page's families (group 4), then the cursor family's species (group 5).
+        let in_species = g.story.get(PICKER) == picker::FAMILY_SPECIES;
+        let family = if in_species {
+            usize::from(g.story.get(PICKER_ARG))
+        } else {
+            usize::from(g.story.get(PICKER_CURSOR))
+        };
+        let cursor = family;
+        let page = cursor / 5;
+        let mut args = vec!["names".to_string(), "4".into(), "5".into()];
+        args.extend((0..5).map(|r| (page * 5 + r).to_string()));
+        let families = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut shown = typed_names(
+            &families,
+            &(0..5).map(|r| (1 + 2 * r, 2, 1, r)).collect::<Vec<_>>(),
+        );
+        let slots = g.library_slots(cursor as u8);
+        let spage = if in_species {
+            usize::from(g.story.get(PICKER_CURSOR)) / 5
+        } else {
+            0
+        };
+        let slots: Vec<_> = slots.into_iter().skip(spage * 5).collect();
+        let listed: Vec<usize> = slots.iter().take(5).flatten().copied().collect();
+        if !listed.is_empty() {
+            let mut args = vec!["names".to_string(), "5".into(), "9".into()];
+            args.extend(listed.iter().map(|s| s.to_string()));
+            let species = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+            let mut next = 0;
+            let mut rows = Vec::new();
+            for (r, slot) in slots.iter().take(5).enumerate() {
+                if slot.is_some() {
+                    rows.push((1 + 2 * r, 10, 9, next));
+                    next += 1;
+                }
+            }
+            let more = typed_names(&species, &rows);
+            for r in 0..144 {
+                for c in 0..160 {
+                    shown.ink[r][c] |= more.ink[r][c];
+                }
+            }
+            for r in 0..18 {
+                for c in 0..20 {
+                    shown.tiles[r][c] |= more.tiles[r][c];
+                }
+            }
+        }
+        let diffs = compare(&shown, platform, 0..11, &[]);
+        if !diffs.is_empty() {
+            failures.push(format!("library names {owned:?} {presses:?}: {diffs:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

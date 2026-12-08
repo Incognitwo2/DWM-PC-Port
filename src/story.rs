@@ -1873,9 +1873,9 @@ impl Game {
             picker::NUMBER => vec![self.picker_number().0.to_string()],
             picker::FAMILIES => (0..10).map(family_name).map(str::to_string).collect(),
             picker::FAMILY_SPECIES => self
-                .library_species(self.story.get(PICKER_ARG))
+                .library_slots(self.story.get(PICKER_ARG))
                 .into_iter()
-                .map(|id| species(id).name.to_string())
+                .map(|slot| slot.map_or(String::new(), |id| species(id).name.to_string()))
                 .collect(),
             picker::EGGS => self
                 .egg_slots()
@@ -1966,6 +1966,36 @@ impl Game {
         }
         let count = self.picker_options().len() as u8;
         let cursor = self.story.get(PICKER_CURSOR);
+        if matches!(
+            self.story.get(PICKER),
+            picker::FAMILIES | picker::FAMILY_SPECIES
+        ) && count > 0
+            && matches!(
+                key,
+                1073741906 | 119 | 1073741905 | 115 | 1073741904 | 97 | 1073741903 | 100
+            )
+        {
+            // `$12:$62CE`/`$4241`: five rows a page; Up/Down wrap within the page, Left/Right
+            // turn pages (wrapping) and keep the row when the new page has it.
+            let (count, cursor) = (usize::from(count), usize::from(cursor));
+            let pages = count.div_ceil(5);
+            let (mut page, mut row) = (cursor / 5, cursor % 5);
+            let rows = |page: usize| (count - page * 5).min(5);
+            match key {
+                1073741906 | 119 => row = (row + rows(page) - 1) % rows(page),
+                1073741905 | 115 => row = (row + 1) % rows(page),
+                1073741904 | 97 => {
+                    page = (page + pages - 1) % pages;
+                    row = row.min(rows(page) - 1);
+                }
+                _ => {
+                    page = (page + 1) % pages;
+                    row = row.min(rows(page) - 1);
+                }
+            }
+            self.story.set(PICKER_CURSOR, (page * 5 + row) as u8);
+            return;
+        }
         match key {
             1073741906 | 119 if count > 0 => {
                 self.story.set(PICKER_CURSOR, (cursor + count - 1) % count)
@@ -1983,6 +2013,14 @@ impl Game {
             }
             _ => {}
         }
+    }
+    /// `$12:$6242`: one slot per species of `family`, in id order; a species ever owned
+    /// (`CA94`) shows its id, the rest are blank (`$E0`) but still take a row.
+    pub fn library_slots(&self, family: u8) -> Vec<Option<usize>> {
+        (0..ROM_SPECIES_FAMILIES.len())
+            .filter(|&id| ROM_SPECIES_FAMILIES[id] == family)
+            .map(|id| self.caught_species[id].then_some(id))
+            .collect()
     }
     /// Species of `family` ever owned (`CA94`), in id order.
     pub fn library_species(&self, family: u8) -> Vec<usize> {
@@ -2026,8 +2064,13 @@ impl Game {
             }
             SPECIES_PICK => {
                 let family = self.story.get(PICKER_ARG);
-                match self.library_species(family).get(usize::from(result)) {
-                    Some(&id) => {
+                match self
+                    .library_slots(family)
+                    .get(usize::from(result))
+                    .copied()
+                    .flatten()
+                {
+                    Some(id) => {
                         self.story.set(LIBRARY_PAGE, id as u8 + 1);
                         PAGE
                     }
@@ -2076,7 +2119,11 @@ impl Game {
             1073741903 | 100 => self.story.set(LIBRARY_PAGE, turn((at + 1) % owned.len())),
             13 | 32 | 122 | 27 | 120 => {
                 self.play_sound(0x59);
-                self.story.set(PICKER_RESULT, at as u8);
+                let first = ROM_SPECIES_FAMILIES
+                    .iter()
+                    .position(|&f| f == self.story.get(PICKER_ARG))
+                    .unwrap_or(0);
+                self.story.set(PICKER_RESULT, (owned[at] - first) as u8);
                 self.story.set(LIBRARY_PAGE, 0);
             }
             _ => {}

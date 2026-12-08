@@ -508,6 +508,15 @@ impl Canvas<'_> {
             return;
         }
         if g.story.pages.is_empty()
+            && matches!(
+                g.story.get(crate::story::PICKER),
+                crate::story::picker::FAMILIES | crate::story::picker::FAMILY_SPECIES
+            )
+        {
+            self.library_lists(g);
+            return;
+        }
+        if g.story.pages.is_empty()
             && let Some(prompt) = g.picker_prompt()
         {
             // The service menus' list beside their question, in the text
@@ -2203,6 +2212,63 @@ impl Canvas<'_> {
                 self.ui_text(8, 112 + row as i32 * 16, line);
             }
         }
+    }
+    /// The Library's lists (`$12:$6061`): the families' window `$78D0` (five a page, names typed
+    /// from bank `$41` string group 4, cursor `$E8` or, once a family is chosen, `$E9`), the
+    /// window `$7935` with the owned species of the family under the cursor (group 5, nine
+    /// tiles each) and the empty text window below.
+    fn library_lists(&mut self, g: &Game) {
+        use crate::story::{PICKER, PICKER_ARG, PICKER_CURSOR, picker};
+        let species_mode = g.story.get(PICKER) == picker::FAMILY_SPECIES;
+        let cursor = usize::from(g.story.get(PICKER_CURSOR));
+        let family = if species_mode {
+            usize::from(g.story.get(PICKER_ARG))
+        } else {
+            cursor
+        };
+        let slots = g.library_slots(family as u8);
+        self.fill(0, 0, 160, 144, self.ui_color(1));
+        self.rom_window(0x12, 0x78d0, LetterSheet::Field);
+        self.rom_window(0x12, 0x7935, LetterSheet::Field);
+        self.rom_window(0, 0x2e07, LetterSheet::Field);
+        let family_page = family / 5;
+        for row in 0..5 {
+            let id = family_page * 5 + row;
+            let y = 8 + row as i32 * 16;
+            // String group 4 types the family's icon, font tile `$10` + family (one tile).
+            if id < 10 {
+                self.ui_tile(16, y, ROM_TEXT_FONT, 0x10 + id);
+            }
+        }
+        let species_page = if species_mode { cursor / 5 } else { 0 };
+        let slot_page = if species_mode { species_page } else { 0 };
+        for (row, slot) in slots.iter().skip(slot_page * 5).take(5).enumerate() {
+            if let Some(id) = *slot {
+                self.ui_text(80, 8 + row as i32 * 16, truncate(species(id).name, 9));
+            }
+        }
+        // `$43C0`: more than one page shows the page digit and `$E7` in the bottom border.
+        self.fill(40, 80, 16, 8, self.ui_color(1));
+        self.window_digits(40, 80, &format!("{}", family_page + 1));
+        self.ui_tile(48, 80, ROM_WINDOW_TILES, 0xe7 - 0xd0);
+        if species_mode && slots.len() > 5 {
+            self.fill(136, 80, 16, 8, self.ui_color(1));
+            self.window_digits(136, 80, &format!("{}", species_page + 1));
+            self.ui_tile(144, 80, ROM_WINDOW_TILES, 0xe7 - 0xd0);
+        }
+        let (x, y, tile) = if species_mode {
+            // The family's own cursor dims to `$E9`.
+            self.ui_tile(
+                8,
+                8 + (family % 5) as i32 * 16,
+                ROM_WINDOW_TILES,
+                0xe9 - 0xd0,
+            );
+            (72, 8 + (cursor % 5) as i32 * 16, 0xe8)
+        } else {
+            (8, 8 + (cursor % 5) as i32 * 16, 0xe8)
+        };
+        self.ui_tile(x, y, ROM_WINDOW_TILES, tile - 0xd0);
     }
     fn storage(&mut self, g: &Game) {
         self.menu_background(&format!("FARM {}/20", g.party.len() + g.reserve.len()));

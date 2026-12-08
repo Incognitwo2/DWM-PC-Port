@@ -293,6 +293,29 @@ def gates(count, presses=()):
     return screen(b)
 
 
+def library(count, presses=()):
+    """The Library (`$12:$6061`, menu 8) with the first COUNT arguments' species owned (`CA94` bit
+    array, most significant bit first); the rest are joypad bits."""
+    b = boot()
+    m = b.g.mem
+    owned, presses = presses[:count], presses[count:]
+    for i in range(0xCA94, 0xCA94 + 30):
+        m[i] = 0
+    for species in owned:
+        m[0xCA94 + (species >> 3)] |= 0x80 >> (species & 7)
+    m[0xC8F0], m[0xC8F1] = 0x40, 0x07
+    log_texts(b)
+    run_menu(b, 8, 0x12, 0x6061, (), frames=80)
+    for bit in presses:
+        # The list's navigation clears this frame's A before the check (`$61E6`): A takes two
+        # frames in a row.
+        for _ in range(2 if bit == 0 else 1):
+            frame(b, 0x12, 0x6061, BUTTONS[bit])
+        for _ in range(GAP * (4 if bit == 0 else 1)):
+            frame(b, 0x12, 0x6061)
+    return settled(b, 0x12, 0x6061)
+
+
 def name_tiles(group, tiles, presses=()):
     """The ROM's text typer (`$09:$412F`, as `$47E7` calls it) for each string id: `tiles` tiles
     of ink, 8 rows each. Output is the same 160 + 18 line frame, so only the ink rows are used:
@@ -318,7 +341,7 @@ def name_tiles(group, tiles, presses=()):
 
 
 # name -> (function, number of leading scenario arguments before the presses)
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1)}
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1)}
 
 
 def main():
