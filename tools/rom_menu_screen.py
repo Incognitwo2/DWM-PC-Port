@@ -172,6 +172,39 @@ def shrine(menu, gold, count, presses=(), eggs=0):
     return settled(b, 0x0A, 0x4BC3)
 
 
+def eggsvc(gold, count, eggs, presses=()):
+    """The egg service (`$0A:$6095`, menu 7) with the last `eggs` of `count` records as eggs."""
+    global TEXT
+    TEXT = True
+    b = battle.setup(list(range(1, min(count, 4) + 1)), [1])
+    b.far_stubs = {}
+    b.g.hooks[0x3473] = b._ret
+    log_texts(b)
+    m = b.g.mem
+    for i in range(4, count):
+        b.create(i, i + 1)
+    tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
+    m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
+    m[0xFF40] = 0x93
+    set_gold(m, gold)
+    for i in range(count):
+        m[0xCB0C + 0x95 * i] = 12
+    for i in range(count - eggs, count):
+        m[0xCAC1 + 0x95 * i + 0x63] = 1
+    m[0xC8F0], m[0xC8F1] = 0x80, 0x07
+    run_menu(b, 7, 0x0A, 0x6095, (), frames=80)
+    for bit in presses:
+        if bit == 8:
+            for _ in range(GAP * 4):
+                frame(b, 0x0A, 0x6095)
+            continue
+        for _ in range(2 if bit == 0 else 1):
+            frame(b, 0x0A, 0x6095, BUTTONS[bit])
+        for _ in range(GAP * (4 if bit == 0 else 1)):
+            frame(b, 0x0A, 0x6095)
+    return settled(b, 0x0A, 0x6095)
+
+
 def record(gold, count, presses=()):
     """The shrine's "record these parents?" YES/NO prompt (state `$11`) for a male/female pair.
 
@@ -363,7 +396,7 @@ def name_tiles(group, tiles, presses=()):
 
 
 # name -> (function, number of leading scenario arguments before the presses)
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'vault': (vault, 1)}
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'vault': (vault, 1), 'eggsvc': (eggsvc, 3)}
 
 
 def main():

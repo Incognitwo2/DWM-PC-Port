@@ -1881,7 +1881,7 @@ impl Game {
                 .egg_slots()
                 .into_iter()
                 .filter_map(|i| self.party.iter().chain(&self.reserve).nth(i))
-                .map(|m| m.display_name().to_string())
+                .map(|m| species(m.species).name.to_string())
                 .collect(),
             _ => Vec::new(),
         }
@@ -1981,7 +1981,7 @@ impl Game {
         let cursor = self.story.get(PICKER_CURSOR);
         let per_page = if matches!(
             self.story.get(PICKER),
-            picker::BAG_ITEMS | picker::VAULT_ITEMS
+            picker::BAG_ITEMS | picker::VAULT_ITEMS | picker::EGGS
         ) {
             4
         } else {
@@ -1989,7 +1989,11 @@ impl Game {
         };
         if matches!(
             self.story.get(PICKER),
-            picker::FAMILIES | picker::FAMILY_SPECIES | picker::BAG_ITEMS | picker::VAULT_ITEMS
+            picker::FAMILIES
+                | picker::FAMILY_SPECIES
+                | picker::BAG_ITEMS
+                | picker::VAULT_ITEMS
+                | picker::EGGS
         ) && count > 0
             && matches!(
                 key,
@@ -2245,6 +2249,7 @@ impl Game {
             g.story.choice = true;
             g.story.answer = 0;
         };
+        self.story.set(EGG_ACTIVE, 1);
         let result = self.story.get(PICKER_RESULT);
         let egg = usize::from(self.story.get(VAULT_ITEM));
         let monster = self.party.iter().chain(&self.reserve).nth(egg).cloned();
@@ -2390,6 +2395,7 @@ impl Game {
             }
             _ => {
                 self.story.set(MENU_STATE, 0);
+                self.story.set(EGG_ACTIVE, 0);
                 return true;
             }
         };
@@ -2932,6 +2938,8 @@ pub const VAULT_MODE: u16 = 0xf337;
 pub const VAULT_ITEM: u16 = 0xf338;
 /// Native: the Vault menu is open (its pickers draw the ROM's windows).
 pub const VAULT_ACTIVE: u16 = 0xf33f;
+/// Native: the egg service is open.
+pub const EGG_ACTIVE: u16 = 0xf345;
 /// `CA65`: the Vault's 40 item slots (`0`/`$FF` empty); `CA4E`: its gold.
 pub const VAULT_ITEMS: u16 = 0xca65;
 pub const VAULT_GOLD: u16 = 0xca4e;

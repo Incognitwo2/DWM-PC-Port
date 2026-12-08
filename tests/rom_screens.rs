@@ -202,6 +202,9 @@ fn menus_match_the_cartridge_screens() {
     if run("vault") {
         vault_screens(&mut platform);
     }
+    if run("eggsvc") {
+        egg_service_screens(&mut platform);
+    }
     if run("names") {
         shop_names(&mut platform);
     }
@@ -1115,6 +1118,63 @@ fn vault_screens(platform: &mut Platform) {
         let diffs = compare(&labels, platform, 0..7, &[]);
         if !diffs.is_empty() {
             failures.push(format!("vault labels {presses:?}: {diffs:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The egg service's main window, gold box and egg list (`$0A:$6095`) against the emulator;
+/// the species names are compared with the typer (group 5, nine tiles) separately.
+fn egg_service_screens(platform: &mut Platform) {
+    use dwm_port::game::PartyMonster;
+    use dwm_port::story::{EGG_ACTIVE, MENU_STATE, PICKER, PICKER_ARG, PICKER_CURSOR, picker};
+    // (ROM presses, port state, kind, cursor)
+    let cases: [(&[usize], u8, u8, u8); 4] = [
+        (&[], 2, picker::CHOICES, 0),
+        (&[8, 7], 2, picker::CHOICES, 1),
+        (&[0, 0], 3, picker::EGGS, 0),
+        (&[0, 0, 8, 7], 3, picker::EGGS, 1),
+    ];
+    let mut failures = Vec::new();
+    for (presses, state, kind, cursor) in cases {
+        let mut args = vec!["eggsvc".to_string(), "500".into(), "3".into(), "2".into()];
+        args.extend(presses.iter().map(|b| b.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.story.enabled = true;
+        g.party = (1..=3).map(PartyMonster::from_enemy).collect();
+        for m in g.party.iter_mut().skip(1) {
+            m.egg = true;
+        }
+        g.set_gold(500);
+        g.story.set(EGG_ACTIVE, 1);
+        g.story.set(MENU_STATE, state);
+        g.story.set(PICKER, kind);
+        g.story.set(PICKER_ARG, 2);
+        g.story.set(PICKER_CURSOR, cursor);
+        g.story.frame |= 16;
+        render::draw(&mut g, platform);
+        // Tiles `$70`-`$9E` are the list's typed names and its `P` markers.
+        let diffs = compare(&rom, platform, 0..13, &[0x70..=0x7f, 0x80..=0x9e]);
+        if !diffs.is_empty() {
+            failures.push(format!("egg service {presses:?}: {diffs:?}"));
+        }
+        if state == 3 {
+            let ids: Vec<String> = g
+                .party
+                .iter()
+                .skip(1)
+                .map(|m| m.species.to_string())
+                .collect();
+            let mut args = vec!["names", "5", "9"];
+            args.extend(ids.iter().map(String::as_str));
+            let typed = rom_screen(&args);
+            let rows: Vec<_> = (0..2).map(|r| (5 + 2 * r, 9, 9, r)).collect();
+            let shown = typed_names(&typed, &rows);
+            let diffs = compare(&shown, platform, 4..13, &[]);
+            if !diffs.is_empty() {
+                failures.push(format!("egg names {presses:?}: {diffs:?}"));
+            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

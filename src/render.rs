@@ -19,6 +19,8 @@ enum LetterSheet {
     Farm,
     /// `$2E:$1E`-`$20` at `$9000`/`$8800`/`$8A00` (the naming screen).
     Naming,
+    /// `$2E:$13` at `$8800` (the egg service, `$0A:$6095`).
+    Egg,
 }
 impl Canvas<'_> {
     fn ui_color(&self, index: u8) -> Color {
@@ -128,6 +130,7 @@ impl Canvas<'_> {
                 LetterSheet::Shop => (ROM_SHOP_LETTERS, ""),
                 LetterSheet::Farm => (ROM_FARM_LETTERS, ""),
                 LetterSheet::Naming => (ROM_NAME_FONT, ""),
+                LetterSheet::Egg => (ROM_EGG_LETTERS, ""),
             };
             let own = match sheet {
                 LetterSheet::Field => letters.find(ch),
@@ -137,7 +140,7 @@ impl Canvas<'_> {
                     .find(ch)
                     .map(|i| 0x10 + i)
                     .or((ch == 'X').then_some(0x22)),
-                LetterSheet::Naming => None,
+                LetterSheet::Naming | LetterSheet::Egg => None,
             };
             if let Some(tile) = own {
                 self.ui_tile(x, y, tiles, tile);
@@ -197,6 +200,7 @@ impl Canvas<'_> {
                     self.ui_tile(tx, ty, ROM_FARM_LETTERS, t - 0x80)
                 }
                 (LetterSheet::Naming, 0..=0xa3) => self.ui_tile(tx, ty, ROM_NAME_FONT, t),
+                (LetterSheet::Egg, 0x80..=0xaf) => self.ui_tile(tx, ty, ROM_EGG_LETTERS, t - 0x80),
                 _ => {}
             }
         }
@@ -560,6 +564,12 @@ impl Canvas<'_> {
             return;
         }
         if g.story.pages.is_empty()
+            && g.story.get(crate::story::EGG_ACTIVE) != 0
+            && self.egg_screen(g)
+        {
+            return;
+        }
+        if g.story.pages.is_empty()
             && let Some(prompt) = g.picker_prompt()
         {
             // The service menus' list beside their question, in the text
@@ -618,7 +628,13 @@ impl Canvas<'_> {
             }
         }
         if let Some(page) = g.story.pages.get(g.story.page) {
-            let y = if g.farm.is_some() || matches!(g.scene, Scene::Shop | Scene::Arena) {
+            if g.story.get(crate::story::EGG_ACTIVE) != 0 {
+                self.egg_screen(g);
+            }
+            let services = g.story.get(crate::story::EGG_ACTIVE) != 0
+                || g.story.get(crate::story::VAULT_ACTIVE) != 0;
+            let y = if g.farm.is_some() || services || matches!(g.scene, Scene::Shop | Scene::Arena)
+            {
                 // `$12:$44CB` (farm) and `$09:$45F3` (shop) keep the `$2E07` window at rows
                 // 13-17, whatever the player's position (`tests/rom_screens.rs`).
                 self.window(0, 104, 20, 5);
@@ -657,6 +673,18 @@ impl Canvas<'_> {
                 // `$09:$6EFA`: the shop's own YES/NO box, column 14 of row 8.
                 self.rom_window(9, 0x6efa, LetterSheet::Shop);
                 self.menu_text(120, 72 + g.story.answer as i32 * 16, LetterSheet::Shop, ">");
+            } else if g.story.choice
+                && g.story.page + 1 == g.story.pages.len()
+                && g.story.get(crate::story::EGG_ACTIVE) != 0
+            {
+                // `$0A:$79ED`: the egg service's YES/NO window at (0,8).
+                self.rom_window(0xa, 0x79ed, LetterSheet::Egg);
+                self.ui_tile(
+                    8,
+                    72 + g.story.answer as i32 * 16,
+                    ROM_WINDOW_TILES,
+                    0xe8 - 0xd0,
+                );
             } else if g.story.choice && g.story.page + 1 == g.story.pages.len() {
                 self.window(104, 56, 7, 5);
                 self.ui_text(120, 64, "YES");
@@ -2256,6 +2284,15 @@ impl Canvas<'_> {
             }
         }
     }
+    /// The question beside an open picker, in the text window's place (`$06:$6858`, rows 13-17).
+    fn picker_prompt_window(&mut self, g: &Game) {
+        if let Some(prompt) = g.picker_prompt() {
+            self.window(0, 104, 20, 5);
+            for (row, line) in prompt.lines().take(2).enumerate() {
+                self.ui_text(8, 112 + row as i32 * 16, line);
+            }
+        }
+    }
     /// The Vault's pickers (`$09:$4EF9`): the label window `$7838` (bank `$41` group 2 ids `$0B`
     /// and `$0C`: three four-tile labels), the carried gold in `$6F1F`, the item list `$7153`
     /// (four names of group 8 a page, page digit and `$E7` in the border) and the quantity
@@ -2324,6 +2361,69 @@ impl Canvas<'_> {
             self.window_digits(8, 88, &format!("{value:02}"));
             let most = format!("{}", g.picker_most());
             self.window_digits((6 - most.len() as i32) * 8, 88, &most);
+        }
+        self.picker_prompt_window(g);
+        true
+    }
+    /// The egg service (`$0A:$6095`): the label window `$77D7` (EVALUATE, BLESS, EXIT drawn from
+    /// window tiles), the carried gold `$6F86`, the egg list `$781F` at (7,4) (four species
+    /// names of group 5 a page, `P` for a party member, page digit and `$E7`) and the YES/NO
+    /// window `$79ED` at (0,8). Returns false for the screens still native (the INFO page).
+    fn egg_screen(&mut self, g: &Game) -> bool {
+        use crate::story::{MENU_STATE, PICKER_CURSOR, VAULT_ITEM};
+        let state = g.story.get(MENU_STATE);
+        // 2 main; 3/11 egg list; 4/12 confirm.
+        if !matches!(state, 2 | 3 | 4 | 11 | 12) {
+            return false;
+        }
+        let asking = matches!(state, 4 | 12);
+        let cursor = usize::from(g.story.get(PICKER_CURSOR));
+        self.fill(0, 0, 160, 104, self.ui_color(1));
+        self.rom_window(0xa, 0x77d7, LetterSheet::Egg);
+        self.rom_window(0xa, 0x6f86, LetterSheet::Egg);
+        let gold = format!("{}", g.gold());
+        self.window_digits((19 - gold.len() as i32) * 8, 8, &gold);
+        let blessing = matches!(state, 11 | 12);
+        let (kind_row, kind_tile) = match state {
+            2 => (cursor, 0xe8),
+            _ => (usize::from(blessing), 0xe9),
+        };
+        self.ui_tile(
+            8,
+            8 + kind_row as i32 * 16,
+            ROM_WINDOW_TILES,
+            kind_tile - 0xd0,
+        );
+        if state != 2 {
+            self.rom_window(0xa, 0x781f, LetterSheet::Field);
+            let eggs = g.egg_slots();
+            let at = if asking {
+                let picked = usize::from(g.story.get(VAULT_ITEM));
+                eggs.iter().position(|&slot| slot == picked).unwrap_or(0)
+            } else {
+                cursor
+            };
+            let page = at / 4;
+            let party = g.party.len();
+            for (row, &slot) in eggs.iter().skip(page * 4).take(4).enumerate() {
+                let y = 40 + row as i32 * 16;
+                if let Some(m) = g.party.iter().chain(&g.reserve).nth(slot) {
+                    self.ui_text(72, y, truncate(species(m.species).name, 9));
+                }
+                if slot < party {
+                    self.ui_text(144, y, "P");
+                }
+            }
+            if eggs.len() > 4 {
+                self.fill(136, 96, 16, 8, self.ui_color(1));
+                self.window_digits(136, 96, &format!("{}", page + 1));
+                self.ui_tile(144, 96, ROM_WINDOW_TILES, 0xe7 - 0xd0);
+            }
+            let tile = if asking { 0xe9 } else { 0xe8 };
+            self.ui_tile(64, 40 + (at % 4) as i32 * 16, ROM_WINDOW_TILES, tile - 0xd0);
+        }
+        if !asking {
+            self.picker_prompt_window(g);
         }
         true
     }
