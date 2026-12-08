@@ -3036,7 +3036,7 @@ impl Canvas<'_> {
         for (row, &i) in choices.iter().enumerate().skip(first).take(4) {
             let y = 40 + (row - first) as i32 * 16;
             if let Some(m) = g.roster_get(i) {
-                self.ui_text(72, y, truncate(m.display_name(), 9));
+                self.ui_text(72, y, truncate(species(m.species).name, 9));
             }
             if row == g.breed_cursor {
                 self.ui_tile(64, y, ROM_WINDOW_TILES, 0x18);

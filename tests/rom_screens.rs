@@ -490,6 +490,19 @@ fn hatch_menu(platform: &mut Platform) {
         if !diffs.is_empty() {
             failures.push(format!("hatch {eggs} eggs keys {keys:?}: {diffs:?}"));
         }
+        // The egg list's names are the species' (string group 5, nine tiles), not "Egg".
+        if eggs == 2 && keys == [7, 0] {
+            let ids: Vec<String> = g.reserve.iter().map(|m| m.species.to_string()).collect();
+            let mut args = vec!["names", "5", "9"];
+            args.extend(ids.iter().map(String::as_str));
+            let typed = rom_screen(&args);
+            let rows: Vec<_> = (0..ids.len()).map(|r| (5 + 2 * r, 9, 9, r)).collect();
+            let shown = typed_names(&typed, &rows);
+            let diffs = compare(&shown, platform, 4..13, &[]);
+            if !diffs.is_empty() {
+                failures.push(format!("hatch names {diffs:?}"));
+            }
+        }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -532,6 +545,7 @@ fn shrine_menu(platform: &mut Platform) {
             m.level = 12;
         }
         g.set_gold(gold);
+        name_roster(&mut g);
         g.open_breeding(Scene::Farm);
         for key in &keys {
             if !g.story.pages.is_empty() || !g.breed_pages.is_empty() {
@@ -551,7 +565,13 @@ fn shrine_menu(platform: &mut Platform) {
             platform,
             0..13,
             &[
-                0x61..=0x7a,
+                // The harness' typer leaves stale or zero names in the list and info window after
+                // these press sequences (as for the INFO page's stats); the others compare names.
+                if matches!(keys.as_slice(), [0, 0, 7, 0] | [0, 7, 7, 7, 7] | [0, 4, 4]) {
+                    0x61..=0x7a
+                } else {
+                    0x00..=0x00
+                },
                 0x40..=0x43,
                 0x8a..=0x99,
                 0x30..=0x3f,
@@ -650,6 +670,17 @@ fn record_prompt(platform: &mut Platform) {
 }
 
 /// Menu 5: an NPC's offer (YES/NO), then the WHO list.
+/// The roster's names as the harness gives them (`NAMES` in `tools/rom_menu_screen.py`).
+fn name_roster(g: &mut dwm_port::game::Game) {
+    const NAMES: [&str; 7] = ["Bolt", "Tile", "Pill", "Wolf", "Mage", "Fawn", "Sill"];
+    let party = g.party.len();
+    for (i, m) in g.party.iter_mut().chain(g.reserve.iter_mut()).enumerate() {
+        m.nickname = NAMES[i % NAMES.len()].to_string();
+        m.female = i % 2 == 1;
+        let _ = party;
+    }
+}
+
 fn npc_breeding(platform: &mut Platform) {
     use dwm_port::game::PartyMonster;
     let mut failures = Vec::new();
@@ -677,6 +708,7 @@ fn npc_breeding(platform: &mut Platform) {
         }
         g.reserve.clear();
         g.set_gold(3000);
+        name_roster(&mut g);
         g.open_npc_breeding(0x134, 0x600);
         for key in &keys {
             g.breed_pages.clear();
@@ -706,7 +738,17 @@ fn npc_breeding(platform: &mut Platform) {
             &rom,
             platform,
             0..13,
-            &[0x78..=0x7c, 0x80..=0x8f, 0x30..=0x3f, 0xa4..=0xad],
+            &[
+                // The partner's name in the info row (`$78`-`$7C`) comes from the NPC's own
+                // record, which the harness does not set up: skipped where it shows.
+                if matches!(keys.as_slice(), [0, 0] | [0, 0, 7]) {
+                    0x78..=0x7c
+                } else {
+                    0x00..=0x00
+                },
+                0x30..=0x3f,
+                0xa4..=0xad,
+            ],
         );
         // The harness's records show zero stats on the INFO page (as for the shrine).
         if keys == [0, 0, 0] {

@@ -99,6 +99,19 @@ def screen(b):
     return ink, ids
 
 
+NAMES = ['Bolt', 'Tile', 'Pill', 'Wolf', 'Mage', 'Fawn', 'Sill']  # record names, see `set_names`
+
+
+def set_names(m, count):
+    """Give the first COUNT roster records the names in NAMES (`+1`..`+8`: font tiles, `$F0` fill)."""
+    def code(ch):
+        return ord(ch) - ord('A') + 0x24 if ch.isupper() else ord(ch) - ord('a') + 0x3E
+    for i in range(count):
+        name = bytes(code(c) for c in NAMES[i % len(NAMES)])
+        m[0xCAC2 + 0x95 * i:0xCAC2 + 0x95 * i + 8] = name + b'\xf0' * (8 - len(name))
+        m[0xCAC1 + 0x95 * i + 0x0B] = i % 2  # gender: even male, odd female
+
+
 def set_gold(m, gold):
     m[0xCA4B], m[0xCA4C], m[0xCA4D] = gold & 255, gold >> 8 & 255, gold >> 16
 
@@ -166,6 +179,7 @@ def shrine(menu, gold, count, presses=(), eggs=0):
     set_gold(m, gold)
     for i in range(count):
         m[0xCB0C + 0x95 * i] = 12  # level (`$0A:$5055` reads `CB0C` + record x `$95`)
+    set_names(m, count)
     for i in range(count - eggs, count):
         m[0xCAC1 + 0x95 * i + 0x63] = 1
     run_menu(b, menu, 0x0A, 0x4BC3, presses)
@@ -267,6 +281,7 @@ def npc(gold, count, presses=()):
     set_gold(m, gold)
     for i in range(count):
         m[0xCB0C + 0x95 * i] = 12
+    set_names(m, count)
     m[0xC8EF], m[0xC905] = 5, 0
 
     def run(bit=None, wait=100):
