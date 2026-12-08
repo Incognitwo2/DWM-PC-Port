@@ -169,13 +169,30 @@ fn arena_game(cleared: u8, gold: u32) -> (dwm_port::game::Game, TestDir) {
 fn menus_match_the_cartridge_screens() {
     // One SDL platform may be active at a time, so the screens share a test.
     let mut platform = Platform::new().unwrap();
-    arena_registration(&mut platform);
-    shop_menu(&mut platform);
-    shrine_menu(&mut platform);
-    record_prompt(&mut platform);
-    npc_breeding(&mut platform);
-    hatch_menu(&mut platform);
-    shop_names(&mut platform);
+    // `DWM_ONLY=<name>` runs one screen while iterating.
+    let only = std::env::var("DWM_ONLY").ok();
+    let run = |name: &str| only.as_deref().is_none_or(|o| o == name);
+    if run("arena") {
+        arena_registration(&mut platform);
+    }
+    if run("shop") {
+        shop_menu(&mut platform);
+    }
+    if run("shrine") {
+        shrine_menu(&mut platform);
+    }
+    if run("record") {
+        record_prompt(&mut platform);
+    }
+    if run("npc") {
+        npc_breeding(&mut platform);
+    }
+    if run("hatch") {
+        hatch_menu(&mut platform);
+    }
+    if run("names") {
+        shop_names(&mut platform);
+    }
 }
 
 fn arena_registration(platform: &mut Platform) {
