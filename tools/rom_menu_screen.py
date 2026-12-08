@@ -21,6 +21,14 @@ BUTTONS = {0: 0x01, 1: 0x02, 4: 0x10, 5: 0x20, 6: 0x40, 7: 0x80}
 GAP = 45
 
 
+def log_texts(b):
+    """Record every text id the ROM prints (`$0AD9`, hl = the id)."""
+    def hook(g):
+        TEXTS.append(g.h << 8 | g.l)
+
+    b.g.hooks[0x0AD9] = hook
+
+
 def boot():
     b = battle.setup([1], [1])
     b.far_stubs = {}
@@ -32,6 +40,7 @@ def boot():
     return b
 
 
+TEXTS = []  # text ids the ROM prints (`$0AD9`), in order
 TEXT = True  # run the typewriter; the shrine scenarios turn it off (they skip greetings)
 
 
@@ -136,6 +145,7 @@ def shrine(menu, gold, count, presses=(), eggs=0):
     b = battle.setup(list(range(1, min(count, 4) + 1)), [1])
     b.far_stubs = {}
     b.g.hooks[0x3473] = b._ret  # the sound engine's update, run by the VBlank handler
+    log_texts(b)
     m = b.g.mem
     for i in range(4, count):
         b.create(i, i + 1)  # more records, outside the party
@@ -162,6 +172,7 @@ def record(gold, count, presses=()):
     b = battle.setup([1, 101, 11, 102], [1])
     b.far_stubs = {}
     b.g.hooks[0x3473] = b._ret
+    log_texts(b)
     m = b.g.mem
     tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
     m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
@@ -204,6 +215,7 @@ def npc(gold, count, presses=()):
     b = battle.setup([1, 101, 11, 102][:count], [1])
     b.far_stubs = {}
     b.g.hooks[0x3473] = b._ret
+    log_texts(b)
     m = b.g.mem
     tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
     m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
@@ -268,6 +280,8 @@ def main():
     ink, ids = run(*values[:leading], presses=values[leading:])
     print('\n'.join(ink))
     print('\n'.join(ids))
+    if TEXTS:
+        print('texts ' + ' '.join(f'{t:X}' for t in TEXTS))
 
 
 if __name__ == '__main__':

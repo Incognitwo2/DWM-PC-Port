@@ -9,13 +9,19 @@
 mod common;
 use common::*;
 use dwm_port::{
-    data::ROM_UI_COLORS, effects::palette_index, game::Scene, platform::Platform, render,
+    data::ROM_UI_COLORS,
+    effects::palette_index,
+    game::{Scene, species},
+    platform::Platform,
+    render,
 };
 use std::process::Command;
 
 struct RomScreen {
     ink: Vec<Vec<bool>>,
     tiles: Vec<Vec<u8>>,
+    /// Text ids the ROM printed on the way (`$0AD9`), as the tool's last line lists them.
+    texts: Vec<usize>,
 }
 
 fn rom_screen(args: &[&str]) -> RomScreen {
@@ -48,7 +54,17 @@ fn rom_screen(args: &[&str]) -> RomScreen {
 
 fn parse_screen(text: &str) -> RomScreen {
     let lines: Vec<&str> = text.lines().collect();
+    let texts = lines
+        .get(162)
+        .and_then(|l| l.strip_prefix("texts "))
+        .map(|l| {
+            l.split(' ')
+                .map(|t| usize::from_str_radix(t, 16).unwrap())
+                .collect()
+        })
+        .unwrap_or_default();
     RomScreen {
+        texts,
         ink: lines[..144]
             .iter()
             .map(|l| l.chars().map(|c| c == '#').collect())
@@ -461,6 +477,16 @@ fn record_prompt(platform: &mut Platform) {
         }
         // The prompt shows once the pages have been read.
         g.breed_page = g.breed_pages.len().saturating_sub(1);
+        // The last text the ROM printed ("Can I record this joyful event?") is the last page.
+        // (A cursor press clears the pages the test reads, so only the bare walk is checked.)
+        if let (Some(&id), true) = (rom.texts.last(), keys.is_empty()) {
+            let expected = dwm_port::breeding::rom_line(0x6f0 + id, &[]);
+            assert_eq!(
+                g.breed_pages.last(),
+                expected.last(),
+                "record keys {keys:?}"
+            );
+        }
         render::draw(&mut g, platform);
         let diffs = compare(
             &rom,
@@ -489,6 +515,8 @@ fn npc_breeding(platform: &mut Platform) {
         vec![0, 0, 7],
         vec![0, 0, 0],
         vec![0, 7, 0, 7, 0],
+        vec![0, 7, 0, 7, 0, 0],
+        vec![0, 7, 0, 7, 0, 0, 0],
     ] {
         let mut args = vec!["npc".to_string(), "3000".into(), "4".into()];
         args.extend(keys.iter().map(|k| k.to_string()));
@@ -510,13 +538,27 @@ fn npc_breeding(platform: &mut Platform) {
                 _ => 13,
             });
         }
+        // The text the last press printed is the one the ROM printed last.
+        if let (Some(&id), false) = (rom.texts.last(), g.breed_pages.is_empty()) {
+            let name = g
+                .breed_partner
+                .as_ref()
+                .map_or("", |m| species(m.species).name);
+            let expected = dwm_port::breeding::rom_line(0x600 + id, &[name]);
+            if g.breed_pages != expected {
+                failures.push(format!(
+                    "npc keys {keys:?}: text {id:#x} {expected:?}, port {:?}",
+                    g.breed_pages
+                ));
+            }
+        }
         g.breed_page = g.breed_pages.len().saturating_sub(1);
         render::draw(&mut g, platform);
         let mut diffs = compare(
             &rom,
             platform,
             0..13,
-            &[0x78..=0x7c, 0x80..=0x8f, 0x30..=0x3f],
+            &[0x78..=0x7c, 0x80..=0x8f, 0x30..=0x3f, 0xa4..=0xad],
         );
         // The harness's records show zero stats on the INFO page (as for the shrine).
         if keys == [0, 0, 0] {

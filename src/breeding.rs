@@ -722,6 +722,8 @@ impl Game {
             },
             PICK_FIRST | PICK_SECOND if confirm => {
                 if let Some(&i) = choices.get(self.breed_cursor) {
+                    // `$0A:$4FB4`: "That one? Are you sure?" (`$6F5`) under INFO/OK.
+                    self.breed_say(self.breed_phase, 0x6f5, &[]);
                     self.breed_confirm = Some((i, 0));
                 }
             }
@@ -1101,6 +1103,13 @@ impl Game {
     /// `$0A:$4A3A–$4A8D`: the player's monster leaves the roster, the NPC's
     /// takes the other gender (`$4A6A`), and `$16:$4015` lays the egg at the
     /// farm. The NPC's master name makes it one foreign ancestor (`$4313`).
+    /// The species the NPC pairing would hatch (`$0A:$498E` names it in the journal question).
+    pub fn npc_prediction(&self) -> Option<usize> {
+        let own = self.breed_parent_a.and_then(|i| self.roster_get(i))?;
+        let partner = self.breed_partner.as_ref()?;
+        let plus = offspring_plus(own.plus, partner.plus, own.level, partner.level);
+        Some(resolve(own.species, partner.species, plus).0)
+    }
     fn lay_npc_egg(&mut self) {
         let (Some(i), Some(mut partner)) = (self.breed_parent_a, self.breed_partner.clone()) else {
             return;

@@ -2645,9 +2645,10 @@ impl Canvas<'_> {
         self.map(&backdrop);
         // "Start the ceremony?" (`$0A:$4925`) opens the YES/NO window over the list and
         // INFO/OK that chose the monster, which stay up (INFO/OK's cursor on OK, dimmed).
-        let stale = shown == phase::NPC_START;
+        let stale = matches!(shown, phase::NPC_START | phase::NPC_RECORD);
         let list = shown == phase::NPC_PICK || stale;
-        if g.breed_question() || list {
+        // Once the journal is answered the screen is cleared but for the YES/NO window.
+        if g.breed_question() || list || shown == phase::NPC_DONE {
             self.rom_window_at(0xa, 0x70c5, LetterSheet::Farm, Some((14, 8)));
             let (row, tile) = if stale || !list {
                 (g.breed_cursor, 0x18)
@@ -2700,6 +2701,16 @@ impl Canvas<'_> {
             if stale {
                 self.rom_window(0xa, 0x7463, LetterSheet::Farm);
                 self.ui_tile(112, 24, ROM_WINDOW_TILES, 0x19);
+                if shown == phase::NPC_RECORD {
+                    // The journal question (`$0A:$498E`): the 19×6 result frame (`$748D`)
+                    // with the predicted species' name in row 2.
+                    self.window(0, 0, 19, 6);
+                    if let Some(result) = g.npc_prediction()
+                        && g.caught_species.get(result).copied().unwrap_or(false)
+                    {
+                        self.ui_text(32, 16, truncate(species(result).name, 10));
+                    }
+                }
             } else if let Some((i, at)) = g.breed_confirm {
                 if g.breed_info {
                     if let Some(m) = g.roster_get(i) {
