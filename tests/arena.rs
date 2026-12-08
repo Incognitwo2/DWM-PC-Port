@@ -124,6 +124,7 @@ fn fees_cancel_insufficient_gold_and_progress_survive_loading() {
     );
     g.handle_key(13);
     close_arena_text(&mut g);
+    close_arena_text(&mut g);
     assert_eq!(g.scene, Scene::Arena);
     assert_eq!(g.gold(), 9);
     g.set_gold(20);

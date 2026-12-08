@@ -33,11 +33,18 @@ impl Game {
     /// YES (`C83C` = 0) takes the fee (`$2424`) and enters the class (`D9CE`, `$5E99`); NO or B
     /// redraws the page and prints text +1 (`$5E40`).
     pub fn tick_arena(&mut self) {
-        if self.scene != Scene::Arena || self.story.get(0xf781) != 2 || !self.story.pages.is_empty()
+        if self.scene != Scene::Arena
+            || !matches!(self.story.get(0xf781), 2 | 3)
+            || !self.story.pages.is_empty()
         {
             return;
         }
+        let notice = self.story.get(0xf781) == 3;
         self.story.set(0xf781, 0);
+        if notice {
+            self.arena_text(1);
+            return;
+        }
         if self.story.get(0xc83c) != 0 {
             self.arena_text(1);
             return;
@@ -53,7 +60,7 @@ impl Game {
     }
     pub fn arena_input(&mut self, key: i32) {
         // `$5C43`-`$5D33`: the page waits while a text prints (state 8 returns to the cursor).
-        if !self.story.pages.is_empty() || self.story.get(0xf781) == 2 {
+        if !self.story.pages.is_empty() || self.story.get(0xf781) >= 2 {
             return;
         }
         let classes = self.arena_classes();
@@ -82,13 +89,18 @@ impl Game {
             self.status.clear();
         } else if matches!(key, 13 | 32 | 122) {
             let cleared = usize::from(self.story.get(0xcab4)).min(8);
-            if current < cleared {
-                // `$5D6F`: a cleared class (star) says text +6.
-                self.arena_text(6);
+            // `$5D6F`/`$5DD5`: a cleared class (star) says text +6, a fee above the purse text
+            // +5; both set state 8, which prints text +1 once the text is done (`$5EB6`).
+            let notice = if current < cleared {
+                Some(6)
             } else if self.gold() < u32::from(ROM_ARENA_FEES[current]) {
-                self.arena_text(5);
-            } else if !self.party.iter().any(|m| m.hp > 0) {
-                self.status = "TAKE MONSTERS FIRST.".into();
+                Some(5)
+            } else {
+                None
+            };
+            if let Some(offset) = notice {
+                self.arena_text(offset);
+                self.story.set(0xf781, 3);
             } else {
                 // `$5DFA`: the class letter goes to `C180`; text +4 asks, then YES/NO.
                 self.set_subject_text(0xc180, CLASS_NAMES[current]);

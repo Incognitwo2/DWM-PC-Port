@@ -168,7 +168,7 @@ fn arena_registration(platform: &mut Platform) {
     // Classes cleared, gold, and presses (joypad bits: 0 A, 6 Up, 7 Down) before the screen is
     // read. The ROM harness runs the menu with text base 0, so only its text ids (offsets from
     // the script's `$710`) are compared, not the words.
-    let cases: [(u8, u32, &[usize]); 12] = [
+    let cases: [(u8, u32, &[usize]); 13] = [
         (0, 100, &[]),
         (2, 10000, &[]),
         (2, 10000, &[7, 7]),
@@ -184,6 +184,8 @@ fn arena_registration(platform: &mut Platform) {
         // A on a cleared class (+6), then Down.
         (2, 10000, &[6, 6, 0]),
         (2, 10000, &[7, 7, 7, 0, 0]),
+        // The notice closes, then text +1 (`$5EB6`).
+        (2, 10000, &[6, 6, 0, 0, 0]),
     ];
     for (cleared, gold, presses) in cases {
         let mut args = vec!["arena".to_string(), cleared.to_string(), gold.to_string()];

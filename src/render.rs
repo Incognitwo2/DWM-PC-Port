@@ -2173,7 +2173,7 @@ impl Canvas<'_> {
                 self.ui_text(8, y, "★");
             }
             if id == selected {
-                if g.story.pages.is_empty() && g.story.get(0xf781) != 2 {
+                if g.story.pages.is_empty() && g.story.get(0xf781) < 2 {
                     self.menu_text(16, y, LetterSheet::Shop, ">");
                 } else {
                     // A chosen row (bit 7 of `C8E2`, `$42F1`) shows `$E9` under its text.
