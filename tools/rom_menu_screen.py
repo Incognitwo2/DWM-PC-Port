@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import battle_rng_trace as battle  # noqa: E402
 import emit_graphics  # noqa: E402
+from extract_story import CHARMAP  # noqa: E402
 
 BUTTONS = {0: 0x01, 1: 0x02, 4: 0x10, 5: 0x20, 6: 0x40, 7: 0x80}
 GAP = 45
@@ -25,6 +26,13 @@ def log_texts(b):
     """Record every text id the ROM prints (`$0AD9`, hl = the id)."""
     def hook(g):
         TEXTS.append(g.h << 8 | g.l)
+        # The substitution buffers (`C180`-`C1AF`: kind byte, then the value) at each text.
+        buffers = []
+        for at in (0xC180, 0xC190, 0xC1A0):
+            raw = bytes(g.mem[at:at + 16])
+            raw = raw[:raw.index(0xF0)] if 0xF0 in raw else raw
+            buffers.append(''.join(CHARMAP.get(x, '?') for x in raw))
+        BUFFERS.append('|'.join(buffers))
 
     b.g.hooks[0x0AD9] = hook
 
@@ -40,6 +48,7 @@ def boot():
     return b
 
 
+BUFFERS = []  # `C180`-`C1AF` at each of those texts
 TEXTS = []  # text ids the ROM prints (`$0AD9`), in order
 TEXT = True  # run the typewriter; the shrine scenarios turn it off (they skip greetings)
 
@@ -284,6 +293,7 @@ def main():
     print('\n'.join(ids))
     if TEXTS:
         print('texts ' + ' '.join(f'{t:X}' for t in TEXTS))
+        print('buffers ' + ' '.join(BUFFERS))
 
 
 if __name__ == '__main__':

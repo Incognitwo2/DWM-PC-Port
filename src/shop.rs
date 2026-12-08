@@ -202,16 +202,20 @@ impl Game {
                     }
                     quantity = quantity.min(max);
                 }
+                // `$43AA`: a zero total becomes 1 on the spot.
+                quantity = quantity.max(1);
                 self.story.set(QUANTITY, quantity as u8);
-                if confirm && quantity > 0 {
+                if confirm {
                     self.story.set(PHASE, 3);
-                    let quote = format!(
-                        "{} X {}\nis {}G.",
-                        ITEMS[self.shop_item()].name,
-                        quantity,
-                        self.shop_unit_price(self.shop_item()) * quantity as u32
-                    );
-                    self.story.start_dialogue(&quote, true);
+                    // Text `$686` (buy) / `$68D` (sell): "{quantity} X {item}\nis {price}G." (the text's slots 16, 0 and 32 read `C190`,
+                    // `C180` and `C1A0`), then the YES/NO box.
+                    let item = ITEMS[self.shop_item()].name;
+                    let price = self.shop_unit_price(self.shop_item()) * quantity as u32;
+                    self.set_subject_text(0xc180, item);
+                    self.set_subject_text(0xc190, &quantity.to_string());
+                    self.set_subject_text(0xc1a0, &price.to_string());
+                    self.shop_text(if self.shop_selling() { 13 } else { 6 });
+                    self.story.choice = true;
                 }
             }
             _ => {}

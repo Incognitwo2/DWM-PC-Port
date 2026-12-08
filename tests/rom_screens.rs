@@ -22,6 +22,8 @@ struct RomScreen {
     tiles: Vec<Vec<u8>>,
     /// Text ids the ROM printed on the way (`$0AD9`), as the tool's last line lists them.
     texts: Vec<usize>,
+    /// The substitution buffers (`C180`, `C190`, `C1A0`) as strings at each of those texts.
+    buffers: Vec<[String; 3]>,
 }
 
 fn rom_screen(args: &[&str]) -> RomScreen {
@@ -63,8 +65,21 @@ fn parse_screen(text: &str) -> RomScreen {
                 .collect()
         })
         .unwrap_or_default();
+    let buffers = lines
+        .get(163)
+        .and_then(|l| l.strip_prefix("buffers "))
+        .map(|l| {
+            l.split(' ')
+                .map(|b| {
+                    let mut it = b.split('|').map(str::to_string);
+                    [(); 3].map(|_| it.next().unwrap_or_default())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     RomScreen {
         texts,
+        buffers,
         ink: lines[..144]
             .iter()
             .map(|l| l.chars().map(|c| c == '#').collect())
@@ -273,6 +288,12 @@ fn shop_menu(platform: &mut Platform) {
         (5000, vec![0, 0, 4, 6]),
         (5000, vec![0, 0, 4, 6, 6, 4, 7]),
         (5000, vec![0, 0, 0]),
+        (5000, vec![0, 7, 0, 0]),
+        (5000, vec![0, 7, 0, 6, 0]),
+        (5000, vec![0, 7, 0, 4, 6, 0]),
+        // 9 + 1 gives a zero total, which `$43AA` turns into 1.
+        (5000, vec![0, 7, 0, 7, 6]),
+        (5000, vec![0, 7, 0, 7, 6, 0]),
         // SELL (Down, A) with the scenario's bag: the sell list and its prices.
         (5000, vec![7]),
         (5000, vec![7, 0]),
@@ -280,6 +301,7 @@ fn shop_menu(platform: &mut Platform) {
         (5000, vec![7, 0, 4]),
         (5000, vec![7, 0, 0]),
         (5000, vec![7, 0, 0, 0]),
+        (5000, vec![7, 0, 7, 0, 0]),
         (5000, vec![7, 0, 0, 6, 6]),
         (5000, vec![7, 0, 7, 0, 6, 4, 6]),
     ] {
@@ -319,13 +341,36 @@ fn shop_menu(platform: &mut Platform) {
                 .iter()
                 .any(|t| t.id == id && t.subjects.is_empty())
         };
-        if let (Some(&id), false) = (rom.texts.last(), g.story.pages.is_empty())
-            && plain(id)
-        {
+        if let (Some(&id), false) = (rom.texts.last(), g.story.pages.is_empty()) {
             let (mut want, _d) = new_game();
             want.story.enabled = true;
+            if matches!(id, 0x686 | 0x68d) {
+                // The quote's three buffers: the ROM's strings against the port's own.
+                let at = rom.texts.len() - 1;
+                let port: Vec<String> = [0xc180u16, 0xc190, 0xc1a0]
+                    .iter()
+                    .map(|&a| {
+                        (1..15)
+                            .map(|i| g.story.get(a + i))
+                            .take_while(|&b| b != 0)
+                            .map(char::from)
+                            .collect()
+                    })
+                    .collect();
+                // The harness overwrites the list's first byte (`$C0D8`, see ROM_RESEARCH), so
+                // row 0 of the first page names the wrong item there.
+                if g.shop_cursor() != 0 && port != rom.buffers[at] {
+                    failures.push(format!(
+                        "shop keys {keys:?}: quote buffers {:?}, port {port:?}",
+                        rom.buffers[at]
+                    ));
+                }
+                for (i, a) in [0xc180u16, 0xc190, 0xc1a0].into_iter().enumerate() {
+                    want.set_subject_text(a, &port[i]);
+                }
+            }
             want.story_say(id);
-            if g.story.pages != want.story.pages {
+            if (matches!(id, 0x686 | 0x68d) || plain(id)) && g.story.pages != want.story.pages {
                 failures.push(format!(
                     "shop keys {keys:?}: text {id:#x} {:?}, port {:?}",
                     want.story.pages, g.story.pages
