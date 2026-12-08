@@ -175,6 +175,7 @@ fn menus_match_the_cartridge_screens() {
     record_prompt(&mut platform);
     npc_breeding(&mut platform);
     hatch_menu(&mut platform);
+    shop_names(&mut platform);
 }
 
 fn arena_registration(platform: &mut Platform) {
@@ -681,6 +682,75 @@ fn npc_breeding(platform: &mut Platform) {
         }
         if !diffs.is_empty() {
             failures.push(format!("npc keys {keys:?}: {diffs:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The shop list's item names against the cartridge's own text typer (`$09:$412F`, called as
+/// `$47E7` does for string group 8): the list's name tiles hold exactly what the typer writes,
+/// whatever the harness' shop screens show (they corrupt the stock, see ROM_RESEARCH).
+fn shop_names(platform: &mut Platform) {
+    let mut failures = Vec::new();
+    // `story.screen` picks the stock (`$4730`); room `$50` picks the fifth.
+    for (screen, room) in [
+        (0usize, None),
+        (2, None),
+        (4, None),
+        (5, None),
+        (0, Some(0x50usize)),
+    ] {
+        let stock_of = |g: &mut dwm_port::game::Game| {
+            g.story.enabled = true;
+            g.story.screen = screen;
+            g.rom_room = room;
+            g.open_shop(0x680);
+            g.story.set(0xc8f0, 0x80);
+            g.story.set(0xc8f1, 0x06);
+            g.shop_stock()
+        };
+        let (mut probe, _d) = new_game();
+        let stock = stock_of(&mut probe);
+        for page in 0..stock.len().div_ceil(4) {
+            let (mut g, _dir) = new_game();
+            stock_of(&mut g);
+            let ids: Vec<usize> = stock.iter().copied().skip(page * 4).take(4).collect();
+            let mut args = vec!["names".to_string(), "8".into(), "9".into()];
+            args.extend(ids.iter().map(|i| i.to_string()));
+            let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+            // The list: A on BUY, the text out of the way, then Right for the page.
+            g.story.pages.clear();
+            g.handle_key(13);
+            g.story.pages.clear();
+            g.story.set(0xc8e3, 0);
+            if page > 0 {
+                g.handle_key(dwm_port::input::RIGHT);
+            }
+            for _ in 0..300 {
+                g.tick_story();
+            }
+            render::draw(&mut g, platform);
+            // Rebuild the ROM screen: name `i` sits in row 5 + 2i from column 3.
+            let mut shown = RomScreen {
+                ink: vec![vec![false; 160]; 144],
+                tiles: vec![vec![0; 20]; 18],
+                texts: vec![],
+                buffers: vec![],
+            };
+            for (i, _) in ids.iter().enumerate() {
+                for y in 0..8 {
+                    for x in 0..72 {
+                        shown.ink[(5 + 2 * i) * 8 + y][24 + x] = rom.ink[i * 8 + y][x];
+                    }
+                }
+                for c in 3..12 {
+                    shown.tiles[5 + 2 * i][c] = 1;
+                }
+            }
+            let diffs = compare(&shown, platform, 5..13, &[]);
+            if !diffs.is_empty() {
+                failures.push(format!("stock {screen}/{room:?} page {page}: {diffs:?}"));
+            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

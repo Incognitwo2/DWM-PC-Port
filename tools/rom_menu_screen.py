@@ -280,8 +280,32 @@ def shop_sell(gold, presses=()):
     return shop(gold, presses, SELL_BAG)
 
 
+def name_tiles(group, tiles, presses=()):
+    """The ROM's text typer (`$09:$412F`, as `$47E7` calls it) for each string id: `tiles` tiles
+    of ink, 8 rows each. Output is the same 160 + 18 line frame, so only the ink rows are used:
+    row block n holds the n-th id after the two arguments at columns 0..tiles*8."""
+    ink = [['.'] * 160 for _ in range(144)]
+    for n, ident in enumerate(presses):
+        # A fresh machine per name: the typer keeps state between calls (a second string's
+        # letters can go missing).
+        b = boot()
+        m = b.g.mem
+        for i in range(0x8800, 0x8800 + 16 * tiles):
+            m[i] = 0
+        m[0xC823], m[0xC822] = ident & 255, group
+        b.g.h, b.g.l, b.g.d, b.g.e = 0x88, 0x00, 1, tiles
+        b.call(9, 0x412F, budget=20_000_000)
+        for t in range(tiles):
+            for y in range(8):
+                hi = m[0x8800 + t * 16 + 2 * y + 1]
+                for x in range(8):
+                    if hi >> (7 - x) & 1:
+                        ink[n * 8 + y][t * 8 + x] = '#'
+    return [''.join(r) for r in ink], ['00 ' * 19 + '00'] * 18
+
+
 # name -> (function, number of leading scenario arguments before the presses)
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2)}
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2)}
 
 
 def main():
