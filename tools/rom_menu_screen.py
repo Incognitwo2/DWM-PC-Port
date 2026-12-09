@@ -570,8 +570,110 @@ def quantity_editor():
     return lines
 
 
+def shop_deal(gold, bag, presses, screen=0, room=0):
+    """The shop (menu 0) driven by PRESSES to the end of a deal: the gold, the bag (`CA51`...) and
+    the texts the ROM printed. The typewriter is skipped (it stalls on some texts)."""
+    global TEXT
+    TEXT = False
+    b = boot()
+    log_texts(b)
+    set_gold(b.g.mem, gold)
+    for i in range(20):
+        b.g.mem[0xCA51 + i] = bag[i] if i < len(bag) else 0xFF
+    b.g.mem[0xC8F0], b.g.mem[0xC8F1] = 0x80, 0x06
+    b.g.mem[0xC925], b.g.mem[0xC968] = screen, room
+    run_menu(b, 0, 9, 0x45F3, (), frames=60)
+    # No VBlank handler from here: it rewrites the joypad bytes (`C845`-`C847`) now and then
+    # between the harness' write and the menu's read, which drops a press.
+    b.g.mem[0xFFFF] = 0
+    for bit in presses:
+        frame(b, 9, 0x45F3, BUTTONS[bit])
+        for _ in range(GAP):
+            frame(b, 9, 0x45F3)
+    for _ in range(60):
+        frame(b, 9, 0x45F3)
+    m = b.g.mem
+    got = m[0xCA4B] | m[0xCA4C] << 8 | m[0xCA4D] << 16
+    return got, [x for x in m[0xCA51:0xCA51 + 20] if x != 0xFF]
+
+
+A, B, RIGHT, LEFT, UP, DOWN = 0, 1, 4, 5, 6, 7
+FULL = [1] * 20
+# (gold, bag, screen, room, presses): the shop's deals
+DEALS = [
+    # Buying: the list's first row is overwritten by the harness, so the rows start at the second.
+    (500, [], 0, 0, [A, DOWN, A, A, A]),                       # one Lovewater
+    (5000, [], 0, 0, [A, DOWN, A, LEFT, UP, A, A]),             # eleven
+    (5000, [], 0, 0, [A, DOWN, A, LEFT, UP, UP, UP, A, A]),     # past the cap of 20
+    (5000, [], 0, 0, [A, RIGHT, DOWN, A, A, A]),                # page 2, row 2
+    (5, [], 0, 0, [A, DOWN, A, A, A]),                          # not enough gold
+    (5000, [1] * 19, 0, 0, [A, DOWN, A, UP, A, A]),             # two into 19 held
+    (5000, [1] * 20, 0, 0, [A, DOWN, A, A, A]),                 # a full bag
+    (500, [], 0, 0, [A, DOWN, A, A, DOWN, A]),                  # NO
+    (500, [], 0, 0, [B]),
+    (500, [], 0, 0, [A, B]),
+    (500, [], 0, 0, [A, DOWN, B]),
+    (500, [], 0, 0, [A, DOWN, A, B]),
+    (500, [], 0, 0, [A, DOWN, A, A, B]),
+    (5000, [], 0, 0, [A, DOWN, A, A, A, A, A, A]),              # a second deal: the cursor after the first
+    (5000, [], 0, 0, [A, RIGHT, DOWN, A, A, A, A, A, A, A]),
+    (500, [], 0, 0, [A, UP, A, A, A]),
+    (500, [], 2, 0, [A, DOWN, A, A, A]),
+    (500, [], 4, 0, [A, DOWN, A, A, A]),
+    (500, [], 5, 0, [A, DOWN, A, A, A]),
+    (500, [], 1, 0, [A, DOWN, A, A, A]),
+    (500, [], 3, 0, [A, DOWN, A, A, A]),
+    (500, [], 0, 0x50, [A, DOWN, A, A, A]),
+    (500, [], 0, 0x50, [A, RIGHT, DOWN, A, A, A]),
+    # Selling
+    (0, [1, 1, 2], 0, 0, [DOWN, A, A, A, A]),                   # one
+    (0, [1, 1, 2], 0, 0, [DOWN, A, A, UP, A, A]),               # two
+    (0, [1, 1, 2], 0, 0, [DOWN, A, A, UP, UP, A, A]),           # past the held count
+    (0, [1, 1, 2], 0, 0, [DOWN, A, DOWN, A, A, A, A]),
+    (0, [1, 1, 2], 0, 0, [DOWN, A, A, A, A, A, A, A, A]),       # a second sale
+    (0, [], 0, 0, [DOWN, A]),                                   # nothing to sell
+    (99990, [24], 0, 0, [DOWN, A, A, A, A]),                    # into the gold cap
+    (99000, [37], 0, 0, [DOWN, A, A, A, A]),
+    (0, [24], 0, 0, [DOWN, A, A, A, A]),
+    (0, [25], 0, 0, [DOWN, A, A, A, A]),
+    (0, [28], 0, 0, [DOWN, A, A, A, A]),
+    (0, [37], 0, 0, [DOWN, A, A, A, A]),
+    (0, [39], 0, 0, [DOWN, A, A, A, A]),
+    (0, [40], 0, 0, [DOWN, A, A, A, A]),
+    (0, [7], 0, 0, [DOWN, A, A, A, A]),
+    (0, [1], 0, 0x50, [DOWN, A, A, A, A]),
+    (0, [40], 0, 0x50, [DOWN, A, A, A, A]),
+    (0, [31, 32, 33, 34, 35, 36, 42, 43], 0, 0, [DOWN, A, A, A, A]),
+    (0, [1, 2, 7, 24], 0, 0, [DOWN, A, RIGHT, A, A, A]),
+    (0, [1, 2], 0, 0, [DOWN, B]),
+    (0, [1, 2], 0, 0, [DOWN, A, B]),
+    (0, [1, 2], 0, 0, [DOWN, A, A, B]),
+    (0, [1, 2], 0, 0, [DOWN, A, A, A, DOWN, A]),
+    (0, [1], 0, 0, [A, B, DOWN, DOWN, A]),
+]
+
+
+def deal_lines():
+    """`gold|bag|screen|room|presses => gold bag | texts` for each of the DEALS."""
+    for gold, bag, screen, room, presses in DEALS:
+        TEXTS.clear()
+        got, left = shop_deal(gold, bag, presses, screen, room)
+        yield (f"{gold}|{','.join(map(str, bag))}|{screen}|{room}|{','.join(map(str, presses))}"
+               f" => {got}|{','.join(map(str, left))}|{' '.join(f'{t:X}' for t in TEXTS)}")
+
+
 def main():
     name, *rest = sys.argv[1:]
+    if name == 'deals':
+        for line in deal_lines():
+            print(line, flush=True)
+        return
+    if name == 'deal':
+        gold, count, *rest = [int(x) for x in rest]
+        got, bag = shop_deal(gold, rest[:count], rest[count:])
+        print(got, *bag)
+        print('texts ' + ' '.join(f'{t:X}' for t in TEXTS))
+        return
     if name == 'qty':
         print('\n'.join(quantity_editor()))
         return

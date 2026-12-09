@@ -405,6 +405,14 @@ impl Game {
             if !self.text_window_ready() {
                 return true;
             }
+            // The shop's prompts (`$09:$45F3`) stay up while its lists take the keys; only the
+            // YES/NO question owns them.
+            if self.scene == Scene::Shop
+                && self.story.dialogue_ready()
+                && !(self.story.choice && self.story.page + 1 == self.story.pages.len())
+            {
+                return false;
+            }
             if !self.story.dialogue_ready() {
                 // ROM0 `$07CA`: any button but Start (`and $F7`) sets `$C826`
                 // bit 7, and `$0618` then prints the rest of the page.
