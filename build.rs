@@ -18,7 +18,21 @@ fn main() {
     // tools/sound_driver.py runs the cartridge driver on this interpreter.
     println!("cargo:rerun-if-changed=tests/sm83_leaf.py");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("game_data.rs");
-    let status = Command::new("python3")
+    // `DWM_PYTHON` names the interpreter; otherwise the first of python3, python and py (Windows).
+    let python = env::var("DWM_PYTHON").unwrap_or_else(|_| {
+        ["python3", "python", "py"]
+            .into_iter()
+            .find(|name| {
+                Command::new(name)
+                    .arg("--version")
+                    .output()
+                    .is_ok_and(|out| out.status.success())
+            })
+            .unwrap_or("python3")
+            .to_string()
+    });
+    println!("cargo:rerun-if-env-changed=DWM_PYTHON");
+    let status = Command::new(python)
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .arg("tools/emit_rust_data.py")
         .arg("--output")
