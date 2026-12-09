@@ -662,8 +662,79 @@ def deal_lines():
                f" => {got}|{','.join(map(str, left))}|{' '.join(f'{t:X}' for t in TEXTS)}")
 
 
+ARENA_DEALS = [
+    # (classes cleared, gold, presses)
+    (0, 500, [A, A]),                       # class G, YES
+    (0, 500, [A, DOWN, A]),                 # NO
+    (0, 500, [A, B]),                       # B at the question
+    (0, 500, [B]),                          # B at the list
+    (0, 5000, [DOWN, A, A]),                # class F
+    (0, 5000, [DOWN, DOWN, A, A]),
+    (0, 5000, [DOWN, DOWN, DOWN, A, A]),
+    (0, 5000, [UP, A, A]),                  # the cursor wraps up
+    (0, 5000, [DOWN, DOWN, DOWN, DOWN, A, A]),
+    (0, 5, [DOWN, A, A]),                   # too poor for F
+    (0, 0, [DOWN, A, A]),
+    (0, 0, [A, A]),
+    (0, 60, [DOWN, A, A]),                  # exactly the fee? (see ARENA fees)
+    (0, 40, [DOWN, A, A]),
+    (2, 500, [A, A]),                       # a cleared class
+    (2, 500, [A, A, A]),
+    (2, 500, [DOWN, DOWN, A, A]),
+    (2, 5, [DOWN, DOWN, A, A]),
+    (2, 500, [UP, A, A]),
+    (4, 5000, [A, A]),                      # the second page
+    (4, 5000, [DOWN, A, A]),
+    (4, 5000, [UP, A, A]),
+    (4, 100, [A, A]),
+    (4, 0, [A, A]),
+    (4, 5000, [DOWN, DOWN, DOWN, A, A]),
+    (4, 5000, [DOWN, DOWN, DOWN, DOWN, A, A]),
+    (6, 99999, [A, A]),
+    (6, 99999, [DOWN, A, A]),
+    (6, 99999, [DOWN, DOWN, A, A]),
+    (7, 99999, [A, A]),
+    (8, 99999, [A, A]),
+    (8, 99999, [UP, A, A]),
+    (3, 5000, [DOWN, A, A]),
+    (3, 5000, [A, A]),
+    (1, 5000, [A, A]),
+    (1, 5000, [DOWN, A, A]),
+]
+
+
+def arena_deal_lines():
+    """`cleared|gold|presses => gold|class|D9CD|cursor class|texts` for each of ARENA_DEALS."""
+    global TEXT
+    TEXT = False
+    for cleared, gold, presses in ARENA_DEALS:
+        TEXTS.clear()
+        b = boot()
+        log_texts(b)
+        m = b.g.mem
+        m[0xCAB4] = cleared
+        set_gold(m, gold)
+        m[0xD9CD], m[0xD9CE] = 77, 66
+        run_menu(b, 4, 9, 0x5B64, (), frames=60)
+        m[0xFFFF] = 0
+        for bit in presses:
+            frame(b, 9, 0x5B64, BUTTONS[bit])
+            for _ in range(GAP):
+                frame(b, 9, 0x5B64)
+            if m[0xD9CD] != 77 or m[0xD9CE] != 66:
+                break  # registered or left: the menu is done
+        got = m[0xCA4B] | m[0xCA4C] << 8 | m[0xCA4D] << 16
+        cursor = m[0xC8E3] * 4 + (m[0xC8E2] & 0x7F)
+        yield (f"{cleared}|{gold}|{','.join(map(str, presses))} => {got}|{m[0xD9CE]}|{m[0xD9CD]}|"
+               f"{cursor}|{' '.join(f'{t:X}' for t in TEXTS)}")
+
+
 def main():
     name, *rest = sys.argv[1:]
+    if name == 'arenadeals':
+        for line in arena_deal_lines():
+            print(line, flush=True)
+        return
     if name == 'deals':
         for line in deal_lines():
             print(line, flush=True)

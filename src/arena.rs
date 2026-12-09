@@ -15,7 +15,8 @@ impl Game {
         self.story.set(0xfff1, 4);
         self.story.set(
             0xf780,
-            self.arena_classes().first().copied().unwrap_or(7) as u8,
+            // With every class cleared the list opens on the second page's first row.
+            self.arena_classes().first().copied().unwrap_or(4) as u8,
         );
         self.story.set(0xf781, 0);
         // The script's text base (`$FF04 4 $710`, bank 13 `$47FE`) lives at `C8F0`.
@@ -53,7 +54,6 @@ impl Game {
         let fee = u32::from(ROM_ARENA_FEES[current]);
         self.set_gold(self.gold().saturating_sub(fee));
         self.story.set(0xd9ce, current as u8);
-        self.story.set(0xd9cd, 0);
         self.story.set(0xfff1, 0);
         self.scene = Scene::Farm;
         self.save_game();
@@ -63,15 +63,11 @@ impl Game {
         if !self.story.pages.is_empty() || self.story.get(0xf781) >= 2 {
             return;
         }
-        let classes = self.arena_classes();
         if matches!(key, 27 | 120) {
             self.story.set(0xd9cd, 255);
             self.story.set(0xfff1, 0);
             self.scene = Scene::Farm;
             self.save_game();
-            return;
-        }
-        if classes.is_empty() {
             return;
         }
         let current = usize::from(self.story.get(0xf780));

@@ -1,7 +1,26 @@
 mod common;
 use common::*;
 use dwm_port::{data::*, game::*, input::*, platform::SoundDecoder};
+/// Types the shop's texts out and lets it go on by itself (the prompts stay up while the lists
+/// take keys, a deal's result is followed by the list's prompt); stops at a YES/NO question.
 fn close_text(g: &mut Game) {
+    for _ in 0..30 {
+        g.tick_shop();
+        if g.story.pages.is_empty() {
+            continue;
+        }
+        open_text_window(g);
+        g.story.set(0xf502, 200);
+        g.tick_text_window();
+        if !g.story.dialogue_ready() {
+            g.handle_key(13);
+        } else if g.story.choice && g.story.page + 1 == g.story.pages.len() {
+            return;
+        }
+    }
+}
+/// Presses A through a dialogue until it ends.
+fn press_through(g: &mut Game) {
     for _ in 0..100 {
         if g.story.pages.is_empty() {
             return;
@@ -22,7 +41,8 @@ fn merchant() -> (Game, TestDir) {
     g.open_shop(0x680);
     (g, dir)
 }
-fn select_herbs(g: &mut Game, quantity: usize) {
+/// BUY, the first row, `quantity` herbs, YES; returns the text the deal said.
+fn select_herbs(g: &mut Game, quantity: usize) -> usize {
     g.handle_key(13);
     close_text(g);
     g.handle_key(13);
@@ -32,7 +52,12 @@ fn select_herbs(g: &mut Game, quantity: usize) {
     }
     g.handle_key(13);
     close_text(g);
+    g.handle_key(13);
+    g.tick_shop();
+    let said = g.story.last_text;
+    close_text(g);
     after_text(g);
+    said
 }
 /// The script goes on two frames after a text ends (`$F0`), and its start
 /// may leave a lag frame.
@@ -50,12 +75,15 @@ fn original_shop_stock_quotes_buy_sell_and_insufficient_funds() {
     assert_eq!(g.bag, vec![1, 1]);
     assert_eq!(g.gold(), 84);
     close_text(&mut g);
-    // Cancel the list, sell one of the Herbs for the original 75% unit price.
+    // Leave the list, sell one of the Herbs for the original 75% unit price.
     g.handle_key(27);
+    close_text(&mut g);
     g.handle_key(DOWN);
     g.handle_key(13);
     close_text(&mut g);
     assert_eq!(g.shop_unit_price(1), 6);
+    g.handle_key(13);
+    close_text(&mut g);
     g.handle_key(13);
     close_text(&mut g);
     g.handle_key(13);
@@ -65,25 +93,27 @@ fn original_shop_stock_quotes_buy_sell_and_insufficient_funds() {
     assert_eq!(g.gold(), 90);
     close_text(&mut g);
     g.handle_key(27);
+    close_text(&mut g);
     g.handle_key(UP);
     g.set_gold(0);
-    select_herbs(&mut g, 1);
+    let said = select_herbs(&mut g, 1);
     assert_eq!(g.gold(), 0);
     assert_eq!(g.bag, vec![1]);
-    assert_eq!(g.story.last_text, 0x687);
+    assert_eq!(said, 0x687);
 }
 #[test]
 fn shop_rejects_full_bags_and_gold_overflow_and_saves_pending_quotes() {
     let (mut g, _dir) = merchant();
     g.set_gold(100);
     g.bag = vec![1; 20];
-    select_herbs(&mut g, 1);
+    let said = select_herbs(&mut g, 1);
     assert_eq!(g.gold(), 100);
     assert_eq!(g.bag.len(), 20);
-    assert_eq!(g.story.last_text, 0x688);
+    assert_eq!(said, 0x688);
     close_text(&mut g);
+    // Every outcome leaves the list; B goes back to the BUY/SELL window.
     g.handle_key(27);
-    g.handle_key(27);
+    close_text(&mut g);
     g.handle_key(DOWN);
     g.handle_key(13);
     close_text(&mut g);
@@ -92,13 +122,15 @@ fn shop_rejects_full_bags_and_gold_overflow_and_saves_pending_quotes() {
     close_text(&mut g);
     g.handle_key(13);
     close_text(&mut g);
-    after_text(&mut g);
+    g.handle_key(13);
+    g.tick_shop();
     assert_eq!(g.story.last_text, 0x68e);
+    close_text(&mut g);
+    after_text(&mut g);
     assert_eq!(g.bag.len(), 20);
     assert_eq!(g.gold(), 99999);
+    g.handle_key(27);
     close_text(&mut g);
-    g.handle_key(27);
-    g.handle_key(27);
     g.handle_key(UP);
     g.bag.clear();
     g.set_gold(123);
@@ -114,6 +146,8 @@ fn shop_rejects_full_bags_and_gold_overflow_and_saves_pending_quotes() {
     assert_eq!(loaded.scene, Scene::Shop);
     assert_eq!(loaded.shop_quantity(), 2);
     assert_eq!(loaded.gold(), 123);
+    close_text(&mut loaded);
+    loaded.handle_key(13);
     close_text(&mut loaded);
     after_text(&mut loaded);
     assert_eq!(loaded.bag, vec![1, 1]);
@@ -344,7 +378,7 @@ fn authored_bazaar_vendor_reaches_the_native_shop_service() {
         if g.scene == Scene::Shop {
             break;
         }
-        close_text(&mut g);
+        press_through(&mut g);
         g.tick_story();
     }
     assert_eq!(g.scene, Scene::Shop);
@@ -399,14 +433,9 @@ fn cancelling_the_original_yes_no_quote_does_not_spend_money() {
     g.handle_key(13);
     close_text(&mut g);
     g.handle_key(13);
-    while g.story.page + 1 < g.story.pages.len() {
-        g.handle_key(13);
-    }
-    while !g.story.dialogue_ready() {
-        g.tick_story();
-    }
+    close_text(&mut g);
     g.handle_key(27);
-    g.tick_story();
+    close_text(&mut g);
     assert_eq!(g.shop_phase(), 2);
     assert_eq!(g.gold(), 100);
     assert!(g.bag.is_empty());

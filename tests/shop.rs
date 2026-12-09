@@ -2,12 +2,15 @@ mod common;
 use common::*;
 use dwm_port::{game::*, input::*};
 
+/// Types the shop's prompt out: it stays up while the lists take keys (`$09:$45F3`).
 fn close_text(g: &mut Game) {
     for _ in 0..100 {
-        if g.story.pages.is_empty() {
+        if g.story.pages.is_empty() || g.story.dialogue_ready() {
             return;
         }
-        g.handle_key(13);
+        open_text_window(g);
+        g.story.set(0xf502, 200);
+        g.tick_text_window();
     }
     panic!("text stalled");
 }
