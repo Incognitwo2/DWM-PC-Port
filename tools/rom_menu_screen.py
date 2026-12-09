@@ -771,6 +771,8 @@ HATCH_DEALS = [
     (20, 2, [0, 3], [DOWN, A, DOWN, A, DOWN, A]),    # the second costs 40: too poor
     (20, 2, [0, 3], [DOWN, A, A, DOWN, A]),          # the first costs 10
     (500, 1, [0], [DOWN, A, DOWN, A]),               # the egg
+    (500, 1, [0], [DOWN, A, A, A, B]),               # INFO, B on the page: the text again
+    (500, 1, [0], [DOWN, A, A, A, A, DOWN, A]),      # A on the page, then OK
     (500, 1, [99], [DOWN, A, A, DOWN, A]),           # a large plus
     (999, 1, [98], [DOWN, A, A, DOWN, A]),
     (5, 1, [0], [A, B]),                             # BREED, B
@@ -841,6 +843,8 @@ def _breed_cases():
     cases.append((rosters[0], [A] + pick(0) + pick(0) + [B, B]))
     cases.append((rosters[0], [A, B]))
     cases.append((rosters[0], [A, A, DOWN, B, A, DOWN, A]))
+    cases.append((rosters[0], [A, A, A, B]))                                 # INFO, B on the page
+    cases.append((rosters[0], [A, A, A, A, DOWN, A]))                        # A on the page, OK
     return cases
 
 
@@ -925,6 +929,7 @@ def _npc_cases():
         (r0, [A] + pick(0) + [A, DOWN, A]),          # NO at the journal question
         (r0, [A] + pick(0) + [A, B]),                # B at the journal question
         (r0, [A, B]),                                # B at the list
+        (r0, [A, A, A, B]),                          # INFO, B on the page
         (r0, [A, A, B]),                             # B at INFO/OK
         (r0, [A, DOWN, A, B]),
         (r0, [DOWN, A]),                             # NO at the offer
@@ -1100,8 +1105,91 @@ def preview_deal_lines():
         yield (f"{a},{b}|{','.join(map(str, owned))} => {t:X}|{buf}")
 
 
+def _take_cases():
+    """Menu 11 (`$0A:$6966`): "Take X with you now?" YES/NO; with a full party the list of the
+    party and the newborn, INFO/OK on the one to send to the farm."""
+    cases = []
+    for party in (2, 3):
+        cases += [
+            (party, [A]),                              # YES
+            (party, [DOWN, A]),                        # NO
+            (party, [B]),                              # B
+        ]
+    cases += [
+        (3, [A, A, DOWN, A]),                          # YES, the first, OK
+        (3, [A, DOWN, A, DOWN, A]),                    # the second
+        (3, [A, DOWN, DOWN, A, DOWN, A]),              # the third
+        (3, [A, DOWN, DOWN, DOWN, A, DOWN, A]),        # the newborn itself
+        (3, [A, A, A]),                                # INFO
+        (3, [A, A, A, B]),                             # B on the page
+        (3, [A, A, B]),                                # B at INFO/OK: back to the list
+        (3, [A, B]),                                   # B at the list: the question again
+        (3, [A, B, DOWN, A]),                          # ... and NO
+        (3, [A, B, A, DOWN, A, DOWN, A]),
+        (3, [A, A, DOWN, UP, A]),                      # the cursor back on INFO is not OK
+    ]
+    return cases
+
+
+TAKE_DEALS = _take_cases()
+
+
+def take_deal_lines():
+    """`party|presses => party order|newborn|C83C|texts` for each of the TAKE_DEALS."""
+    global TEXT, HOLD_SCENE
+    TEXT = False
+    HOLD_SCENE = True
+    for party, presses in TAKE_DEALS:
+        TEXTS.clear()
+        b = battle.setup(list(range(1, party + 1)), [1])
+        b.far_stubs = {}
+        b.g.hooks[0x3473] = b._ret
+        log_texts(b)
+        m = b.g.mem
+        b.create(party, party + 1)  # the newborn, resting at the farm
+        tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
+        m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
+        m[0xFF40] = 0x93
+        set_names(m, party + 1)
+        for i in range(party + 1):
+            m[0xCB0C + 0x95 * i] = 12
+            m[0xCAC1 + 0x95 * i] = 2 if i < party else 1
+        m[0xCA40] = party
+        m[0xC83C] = 0xFF
+        m[0xC8EF], m[0xC905] = 0xB, 0
+        # The script reads `C83C` once the menu closes; the next entry (state 0, `$6974`) clears
+        # it, so the closing is the second time state 0 runs.
+        seen = []
+
+        def entry(g, m=m, seen=seen, party=party):
+            if len(seen) < 2:
+                seen.append(g.mem[0xC83C])
+                if len(seen) == 2:
+                    order = [g.mem[0xCA8E + k] for k in range(g.mem[0xCA8D])]
+                    seen.append((order, g.mem[0xCAC1 + 0x95 * party]))
+
+        b.g.hooks[0x6974] = entry
+        try:
+            run_presses(b, presses, 0x0A, 0x6966)
+        except RuntimeError:
+            continue
+        if len(seen) == 3:
+            order, status = seen[2]
+            closed = seen[1]
+        else:
+            order = [m[0xCA8E + k] for k in range(m[0xCA8D])]
+            status, closed = m[0xCAC1 + 0x95 * party], -1  # still open
+        yield (f"{party}|{','.join(map(str, presses))} => "
+               f"{','.join(map(str, order))}|{status}|{closed}|"
+               f"{' '.join(f'{t:X}' for t in TEXTS)}")
+
+
 def main():
     name, *rest = sys.argv[1:]
+    if name == 'takedeals':
+        for line in take_deal_lines():
+            print(line, flush=True)
+        return
     if name == 'previews':
         for line in preview_deal_lines():
             print(line, flush=True)

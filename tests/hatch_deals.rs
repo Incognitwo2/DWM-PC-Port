@@ -91,7 +91,9 @@ fn hatch_egg_matches_the_cartridge() {
         g.set_gold(gold);
         g.open_breeding(Scene::Farm);
         let mut texts: Vec<String> = Vec::new();
-        let mut shown = g.breed_pages.clone();
+        // A text said again is told from one left standing by clearing what is shown after
+        // each look.
+        g.breed_pages.clear();
         for &bit in &presses {
             match bit {
                 0 => g.breeding_key(true, false, 0),
@@ -101,15 +103,17 @@ fn hatch_egg_matches_the_cartridge() {
             }
             // The cartridge waits for no press after a notice; the port's reader does.
             while g.breed_phase == phase::NOTICE {
-                if g.breed_pages != shown {
+                if !g.breed_pages.is_empty() {
                     texts.push(shape(&g.breed_pages[0]));
-                    shown = g.breed_pages.clone();
+                    g.breed_pages.clear();
+                    g.breed_page = 0;
                 }
                 g.breeding_key(true, false, 0);
             }
-            if g.breed_pages != shown {
+            if !g.breed_pages.is_empty() {
                 texts.push(shape(&g.breed_pages[0]));
-                shown = g.breed_pages.clone();
+                g.breed_pages.clear();
+                g.breed_page = 0;
             }
         }
         if g.gold() != want_gold || texts != want_texts {

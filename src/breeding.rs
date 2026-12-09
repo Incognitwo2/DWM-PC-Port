@@ -444,7 +444,10 @@ impl Game {
             PICK_EGG => (0..self.roster_len())
                 .filter(|&i| self.roster_get(i).is_some_and(|m| m.egg))
                 .collect(),
-            SEND_WHICH => (0..self.party.len()).collect(),
+            // `$0A:$6AD5`: the party, then the newborn (`CA40`) as the last row.
+            SEND_WHICH => (0..self.party.len())
+                .chain(self.breed_egg.map(|egg| self.party.len() + egg))
+                .collect(),
             NPC_PICK => (0..self.roster_len())
                 .filter(|&i| self.roster_get(i).is_some_and(|m| !m.egg))
                 .collect(),
@@ -561,6 +564,26 @@ impl Game {
         self.breed_egg = Some(egg);
         self.breed_say(phase::TAKE_ALONG, 0x708, &[&name]);
     }
+    /// `$0A:$6CCC`-`$6E00`: OK on a row sends that monster to the farm and the newborn joins the
+    /// party at the end (the newborn itself stays at the farm), then says `$70B` with the name.
+    fn send_to_farm(&mut self, i: usize) {
+        let Some(egg) = self.breed_egg else { return };
+        let name = if i < self.party.len() {
+            let sent = self.party.remove(i);
+            let newborn = std::mem::replace(&mut self.reserve[egg], sent);
+            self.party.push(newborn);
+            self.after_party_change();
+            self.reserve[egg].display_name().to_string()
+        } else {
+            self.newborn_name()
+        };
+        let next = if self.shrine_scenes() {
+            phase::TAKE_ALONG
+        } else {
+            phase::MENU
+        };
+        self.breed_notice(next, 0x70b, &[&name]);
+    }
     fn finish_take_along(&mut self, sent: bool) {
         self.story.set(0xc83c, u8::from(sent));
         self.story.set(BREED_EGG_SLOT, 0);
@@ -623,6 +646,21 @@ impl Game {
             if self.breed_info {
                 if confirm || cancel {
                     self.breed_info = false;
+                    // Closing the page says the question's text again (`$0A:$7463` onward).
+                    let cursor = self.breed_cursor;
+                    match self.breed_phase {
+                        HATCH_OFFER => {
+                            let fee =
+                                hatch_fee(self.roster_get(i).map_or(0, |m| m.plus)).to_string();
+                            self.breed_say(HATCH_OFFER, 0x704, &[&fee]);
+                        }
+                        PICK_FIRST | PICK_SECOND => self.breed_say(self.breed_phase, 0x6f5, &[]),
+                        NPC_PICK => self.npc_say(NPC_PICK, 5),
+                        SEND_WHICH => self.breed_say(SEND_WHICH, 0x70a, &[]),
+                        _ => {}
+                    }
+                    self.breed_cursor = cursor;
+                    self.breed_confirm = Some((i, at));
                 }
             } else if step != 0 {
                 self.breed_confirm = Some((i, at ^ 1));
@@ -636,11 +674,12 @@ impl Game {
                     HATCH_OFFER => self.breed_say(PICK_EGG, 0x702, &[]),
                     PICK_FIRST => self.breed_pick(PICK_FIRST),
                     PICK_SECOND => self.breed_pick(PICK_SECOND),
+                    SEND_WHICH => self.breed_say(SEND_WHICH, 0x709, &[]),
                     _ => {}
                 }
                 if matches!(
                     self.breed_phase,
-                    PICK_EGG | PICK_FIRST | PICK_SECOND | NPC_PICK
+                    PICK_EGG | PICK_FIRST | PICK_SECOND | NPC_PICK | SEND_WHICH
                 ) {
                     self.breed_cursor = cursor;
                 }
@@ -652,6 +691,8 @@ impl Game {
                     self.npc_choose(i);
                 } else if self.breed_phase == phase::HATCH_OFFER {
                     self.pay_and_hatch();
+                } else if self.breed_phase == phase::SEND_WHICH {
+                    self.send_to_farm(i);
                 } else {
                     self.choose_parent(i);
                 }
@@ -737,8 +778,11 @@ impl Game {
                     self.breed_parent_a = None;
                     self.breed_pick(PICK_FIRST);
                 }
-                SEND_WHICH if self.shrine_scenes() => self.finish_take_along(true),
-                SEND_WHICH => self.send_newborn_to_farm(),
+                // B at the list asks "Take X with you now?" again (`$0A:$6D5A`).
+                SEND_WHICH => {
+                    let name = self.newborn_name();
+                    self.breed_say(TAKE_ALONG, 0x708, &[&name]);
+                }
                 _ => self.breed_menu_again(),
             },
             PICK_FIRST | PICK_SECOND if confirm => {
@@ -762,17 +806,13 @@ impl Game {
                     self.breed_confirm = Some((i, 0));
                 }
             }
+            // `$0A:$6CC4`: A on a row asks "That one? Are you sure?" (`$70A`) under INFO/OK.
             SEND_WHICH if confirm => {
-                if let (Some(egg), Some(&slot)) = (self.breed_egg, choices.get(self.breed_cursor)) {
-                    std::mem::swap(&mut self.party[slot], &mut self.reserve[egg]);
-                    let name = self.reserve[egg].display_name().to_string();
-                    self.after_party_change();
-                    let next = if self.shrine_scenes() {
-                        TAKE_ALONG
-                    } else {
-                        MENU
-                    };
-                    self.breed_notice(next, 0x70b, &[&name]);
+                if let Some(&i) = choices.get(self.breed_cursor) {
+                    let cursor = self.breed_cursor;
+                    self.breed_say(SEND_WHICH, 0x70a, &[]);
+                    self.breed_cursor = cursor;
+                    self.breed_confirm = Some((i, 0));
                 }
             }
             RECORD if yes => self.lay_egg(),
@@ -789,7 +829,8 @@ impl Game {
                     self.party.push(m);
                     self.after_party_change();
                     if self.shrine_scenes() {
-                        return self.finish_take_along(false);
+                        // "Take good care of it." (`$0A:$6AB6`, text `$1F`).
+                        return self.breed_notice(TAKE_ALONG, 0x70f, &[]);
                     }
                     self.breed_menu_again();
                 } else {
