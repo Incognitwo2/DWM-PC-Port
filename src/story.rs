@@ -384,6 +384,15 @@ impl Game {
             self.gate_list_input(key);
             return true;
         }
+        if self.story.pages.is_empty() && self.story.get(EGG_INFO) != 0 {
+            if matches!(key, 13 | 32 | 122) {
+                self.play_sound(0x59);
+            }
+            if matches!(key, 13 | 32 | 122 | 27 | 120) {
+                self.story.set(EGG_INFO, 0);
+            }
+            return true;
+        }
         if self.story.pages.is_empty() && self.farm_input(key) {
             return true;
         }
@@ -395,6 +404,14 @@ impl Game {
             // Keys wait until the window has opened.
             if !self.text_window_ready() {
                 return true;
+            }
+            // The shop's prompts (`$09:$45F3`) stay up while its lists take the keys; only the
+            // YES/NO question owns them.
+            if self.scene == Scene::Shop
+                && self.story.dialogue_ready()
+                && !(self.story.choice && self.story.page + 1 == self.story.pages.len())
+            {
+                return false;
             }
             if !self.story.dialogue_ready() {
                 // ROM0 `$07CA`: any button but Start (`and $F7`) sets `$C826`
@@ -546,6 +563,10 @@ impl Game {
         }
         if self.story.enabled && self.scene == Scene::Shop {
             self.tick_shop();
+            return true;
+        }
+        if self.story.enabled && self.scene == Scene::Arena {
+            self.tick_arena();
             return true;
         }
         if !self.story.enabled
@@ -1869,15 +1890,15 @@ impl Game {
             picker::NUMBER => vec![self.picker_number().0.to_string()],
             picker::FAMILIES => (0..10).map(family_name).map(str::to_string).collect(),
             picker::FAMILY_SPECIES => self
-                .library_species(self.story.get(PICKER_ARG))
+                .library_slots(self.story.get(PICKER_ARG))
                 .into_iter()
-                .map(|id| species(id).name.to_string())
+                .map(|slot| slot.map_or(String::new(), |id| species(id).name.to_string()))
                 .collect(),
             picker::EGGS => self
                 .egg_slots()
                 .into_iter()
                 .filter_map(|i| self.party.iter().chain(&self.reserve).nth(i))
-                .map(|m| m.display_name().to_string())
+                .map(|m| species(m.species).name.to_string())
                 .collect(),
             _ => Vec::new(),
         }
@@ -1911,6 +1932,19 @@ impl Game {
         }
     }
     /// The entered number, its digit count and the selected digit.
+    /// The Vault's item list: distinct items with counts, from the Vault when taking out and
+    /// from the bag when storing.
+    pub fn picker_items(&self) -> Vec<(usize, usize)> {
+        if self.story.get(VAULT_MODE) == 1 {
+            grouped(&self.vault_items())
+        } else {
+            grouped(&self.bag)
+        }
+    }
+    /// The open number picker's largest value.
+    pub fn picker_most(&self) -> u32 {
+        self.word24(PICKER_MAX)
+    }
     pub fn picker_number(&self) -> (u32, u8, u8) {
         let digits = self.word24(PICKER_MAX).max(1).to_string().len() as u8;
         (
@@ -1926,47 +1960,144 @@ impl Game {
         self.set_word24(PICKER_VALUE, min);
         self.story.set(PICKER_DIGIT, 0);
     }
-    fn number_input(&mut self, key: i32) {
-        let (value, digits, digit) = self.picker_number();
-        let (min, max) = (self.word24(PICKER_MIN), self.word24(PICKER_MAX));
-        let step = 10u32.pow(u32::from(digit));
-        let value = match key {
-            1073741906 | 119 => (value + step).min(max),
-            1073741905 | 115 => value.saturating_sub(step).max(min),
-            1073741904 | 97 => {
-                self.story.set(PICKER_DIGIT, (digit + 1).min(digits - 1));
-                value
+    fn open_gold(&mut self, prompt: u16) {
+        self.open_picker(picker::GOLD, prompt);
+        self.set_word24(PICKER_VALUE, 0);
+        self.story.set(PICKER_DIGIT, 2);
+    }
+    /// `$09:$590C` for the gold amount: the digit of the cursor's place.
+    fn gold_input(&mut self, key: i32) {
+        let (value, place) = (
+            self.word24(PICKER_VALUE),
+            u32::from(self.story.get(PICKER_DIGIT)),
+        );
+        let step = 10u32.pow(4 - place);
+        let digit = value / step % 10;
+        match key {
+            1073741906 | 119 => {
+                let to = (digit + 1) % 10;
+                self.set_word24(PICKER_VALUE, value - digit * step + to * step);
             }
-            1073741903 | 100 => {
-                self.story.set(PICKER_DIGIT, digit.saturating_sub(1));
-                value
+            1073741905 | 115 => {
+                let to = (digit + 9) % 10;
+                self.set_word24(PICKER_VALUE, value - digit * step + to * step);
             }
-            13 | 32 | 122 => {
+            1073741904 | 97 => self.story.set(PICKER_DIGIT, ((place + 2) % 3) as u8),
+            1073741903 | 100 => self.story.set(PICKER_DIGIT, ((place + 1) % 3) as u8),
+            13 | 32 | 122 if value != 0 => {
                 self.play_sound(0x59);
                 self.story.set(PICKER_RESULT, 0);
                 self.story.set(PICKER, 0);
-                value
             }
             27 | 120 => {
                 self.story.set(PICKER_RESULT, 0xff);
                 self.story.set(PICKER, 0);
-                value
             }
-            _ => value,
-        };
-        self.set_word24(PICKER_VALUE, value);
+            _ => {}
+        }
+    }
+    /// `$09:$434A` (the quantity editor of the Vault and the shop): two digit cells, the place
+    /// in [`PICKER_DIGIT`] (0 units, 1 tens). Up and Down roll the digit of the place through
+    /// 0-9 with wrap (`$43FE`/`$43B7`), Left and Right swap the place, and after every call the
+    /// total is capped at the most held and a zero becomes 1 (`$43A1`-`$43B1`); rolling the
+    /// units down to a zero total gives 9 (`$43DF`).
+    fn number_input(&mut self, key: i32) {
+        let (value, _, digit) = self.picker_number();
+        let max = self.word24(PICKER_MAX);
+        let (mut tens, mut units) = (value / 10 % 10, value % 10);
+        let mut digit = digit.min(1);
+        let down = matches!(key, 1073741905 | 115);
+        match key {
+            1073741906 | 119 => {
+                let cell = if digit == 1 { &mut tens } else { &mut units };
+                *cell = (*cell + 1) % 10;
+            }
+            1073741905 | 115 => {
+                let cell = if digit == 1 { &mut tens } else { &mut units };
+                *cell = (*cell + 9) % 10;
+            }
+            1073741904 | 97 | 1073741903 | 100 => digit ^= 1,
+            13 | 32 | 122 => {
+                self.play_sound(0x59);
+                self.story.set(PICKER_RESULT, 0);
+                self.story.set(PICKER, 0);
+            }
+            27 | 120 => {
+                self.story.set(PICKER_RESULT, 0xff);
+                self.story.set(PICKER, 0);
+            }
+            _ => {}
+        }
+        let mut value = tens * 10 + units;
+        if down && value == 0 && digit == 0 {
+            value = 9;
+        }
+        self.story.set(PICKER_DIGIT, digit);
+        self.set_word24(PICKER_VALUE, value.min(max).max(1));
     }
     fn picker_input(&mut self, key: i32) {
+        if self.story.get(PICKER) == picker::GOLD {
+            return self.gold_input(key);
+        }
         if self.story.get(PICKER) == picker::NUMBER {
             return self.number_input(key);
         }
         let count = self.picker_options().len() as u8;
         let cursor = self.story.get(PICKER_CURSOR);
+        let per_page = if matches!(
+            self.story.get(PICKER),
+            picker::BAG_ITEMS | picker::VAULT_ITEMS | picker::EGGS
+        ) {
+            4
+        } else {
+            5
+        };
+        if matches!(
+            self.story.get(PICKER),
+            picker::FAMILIES
+                | picker::FAMILY_SPECIES
+                | picker::BAG_ITEMS
+                | picker::VAULT_ITEMS
+                | picker::EGGS
+        ) && count > 0
+            && matches!(
+                key,
+                1073741906 | 119 | 1073741905 | 115 | 1073741904 | 97 | 1073741903 | 100
+            )
+        {
+            // `$12:$62CE`/`$4241`: five rows a page; Up/Down wrap within the page, Left/Right
+            // turn pages (wrapping) and keep the row when the new page has it.
+            let (count, cursor) = (usize::from(count), usize::from(cursor));
+            let pages = count.div_ceil(per_page);
+            let (mut page, mut row) = (cursor / per_page, cursor % per_page);
+            let rows = |page: usize| (count - page * per_page).min(per_page);
+            match key {
+                1073741906 | 119 => row = (row + rows(page) - 1) % rows(page),
+                1073741905 | 115 => row = (row + 1) % rows(page),
+                1073741904 | 97 => {
+                    page = (page + pages - 1) % pages;
+                    row = row.min(rows(page) - 1);
+                }
+                _ => {
+                    page = (page + 1) % pages;
+                    row = row.min(rows(page) - 1);
+                }
+            }
+            self.story.set(PICKER_CURSOR, (page * per_page + row) as u8);
+            return;
+        }
         match key {
             1073741906 | 119 if count > 0 => {
                 self.story.set(PICKER_CURSOR, (cursor + count - 1) % count)
             }
             1073741905 | 115 if count > 0 => self.story.set(PICKER_CURSOR, (cursor + 1) % count),
+            // `$12:$638F`: A on a blank species slot (`$E0`) does nothing.
+            13 | 32 | 122
+                if self.story.get(PICKER) == picker::FAMILY_SPECIES
+                    && !self
+                        .library_slots(self.story.get(PICKER_ARG))
+                        .get(usize::from(cursor))
+                        .is_some_and(|s| s.is_some()) => {}
             13 | 32 | 122 if count > 0 => {
                 // `$59`: the confirm sound.
                 self.play_sound(0x59);
@@ -1979,6 +2110,14 @@ impl Game {
             }
             _ => {}
         }
+    }
+    /// `$12:$6242`: one slot per species of `family`, in id order; a species ever owned
+    /// (`CA94`) shows its id, the rest are blank (`$E0`) but still take a row.
+    pub fn library_slots(&self, family: u8) -> Vec<Option<usize>> {
+        (0..ROM_SPECIES_FAMILIES.len())
+            .filter(|&id| ROM_SPECIES_FAMILIES[id] == family)
+            .map(|id| self.caught_species[id].then_some(id))
+            .collect()
     }
     /// Species of `family` ever owned (`CA94`), in id order.
     pub fn library_species(&self, family: u8) -> Vec<usize> {
@@ -2004,13 +2143,21 @@ impl Game {
         let say = |g: &mut Self, n: u16| g.story_say(usize::from(base + n));
         let result = self.story.get(PICKER_RESULT);
         let state = match self.story.get(MENU_STATE) {
-            0 | FAMILY => {
+            state @ (0 | FAMILY) => {
                 self.open_picker(picker::FAMILIES, self.story.last_text as u16);
+                // The cursor stays on the family last chosen (`$12:$6061` keeps `C8DA`).
+                let family = if state == 0 {
+                    0
+                } else {
+                    self.story.get(PICKER_ARG)
+                };
+                self.story.set(PICKER_CURSOR, family);
                 FAMILY_PICK
             }
             FAMILY_PICK if result == 0xff => CLOSE,
             FAMILY_PICK => {
                 if self.library_species(result).is_empty() {
+                    self.story.set(PICKER_ARG, result);
                     say(self, 4);
                     EMPTY
                 } else {
@@ -2022,8 +2169,13 @@ impl Game {
             }
             SPECIES_PICK => {
                 let family = self.story.get(PICKER_ARG);
-                match self.library_species(family).get(usize::from(result)) {
-                    Some(&id) => {
+                match self
+                    .library_slots(family)
+                    .get(usize::from(result))
+                    .copied()
+                    .flatten()
+                {
+                    Some(id) => {
                         self.story.set(LIBRARY_PAGE, id as u8 + 1);
                         PAGE
                     }
@@ -2072,7 +2224,11 @@ impl Game {
             1073741903 | 100 => self.story.set(LIBRARY_PAGE, turn((at + 1) % owned.len())),
             13 | 32 | 122 | 27 | 120 => {
                 self.play_sound(0x59);
-                self.story.set(PICKER_RESULT, at as u8);
+                let first = ROM_SPECIES_FAMILIES
+                    .iter()
+                    .position(|&f| f == self.story.get(PICKER_ARG))
+                    .unwrap_or(0);
+                self.story.set(PICKER_RESULT, (owned[at] - first) as u8);
                 self.story.set(LIBRARY_PAGE, 0);
             }
             _ => {}
@@ -2080,14 +2236,14 @@ impl Game {
     }
     /// `$09:$604D`: the Travelers' Gates whose list flag is set, in ROM
     /// order, each with its boss once its own flag is set (`$6004`).
-    pub fn gate_list(&self) -> Vec<(&'static str, Option<usize>)> {
+    pub fn gate_list(&self) -> Vec<(usize, Option<usize>)> {
         ROM_GATE_LIST
             .iter()
-            .zip(GATE_LIST_NAMES)
-            .filter(|(g, _)| self.story.flag(u16::from(g[0])))
-            .map(|(g, name)| {
+            .enumerate()
+            .filter(|(_, g)| self.story.flag(u16::from(g[0])))
+            .map(|(index, g)| {
                 (
-                    name,
+                    index,
                     self.story
                         .flag(u16::from(g[1]))
                         .then_some(usize::from(g[2])),
@@ -2167,12 +2323,14 @@ impl Game {
         const B_DONE: u8 = 13;
         const ELSE: u8 = 14;
         const CLOSE: u8 = 15;
+        const E_INFO: u8 = 16;
         let say = |g: &mut Self, n: u16| g.story_say(usize::from(base + n));
         let ask = |g: &mut Self, n: u16| {
             g.story_say(usize::from(base + n));
             g.story.choice = true;
             g.story.answer = 0;
         };
+        self.story.set(EGG_ACTIVE, 1);
         let result = self.story.get(PICKER_RESULT);
         let egg = usize::from(self.story.get(VAULT_ITEM));
         let monster = self.party.iter().chain(&self.reserve).nth(egg).cloned();
@@ -2239,8 +2397,8 @@ impl Game {
                 } else {
                     self.set_gold(self.gold() - cost);
                     if evaluate {
-                        say(self, 6);
-                        E_STATS
+                        self.story.set(EGG_INFO, 1);
+                        E_INFO
                     } else {
                         if let Some(m) = self.roster_mut(egg) {
                             m.female = !m.female;
@@ -2249,6 +2407,13 @@ impl Game {
                         B_DONE
                     }
                 }
+            }
+            E_INFO => {
+                if self.story.get(EGG_INFO) != 0 {
+                    return false;
+                }
+                say(self, 6);
+                E_STATS
             }
             E_STATS => {
                 if let Some(m) = &monster {
@@ -2318,6 +2483,7 @@ impl Game {
             }
             _ => {
                 self.story.set(MENU_STATE, 0);
+                self.story.set(EGG_ACTIVE, 0);
                 return true;
             }
         };
@@ -2356,6 +2522,7 @@ impl Game {
         const CLOSE: u8 = 11;
         const GOLD_AMOUNT: u8 = 12;
         let say = |g: &mut Self, n: u16| g.story_say(usize::from(base + n));
+        self.story.set(VAULT_ACTIVE, 1);
         let result = self.story.get(PICKER_RESULT);
         let take = self.story.get(VAULT_MODE) == 1;
         let state = match self.story.get(MENU_STATE) {
@@ -2464,14 +2631,14 @@ impl Game {
             }
             AGAIN => ITEMS_CHECK,
             GOLD => {
-                let (carried, stored) = (self.gold(), self.vault_gold());
+                let stored = self.vault_gold();
                 if take && stored == 0 {
                     say(self, 0x0f);
                     ELSE
                 } else {
                     let prompt = if take { 0x16 } else { 0x0a };
                     say(self, prompt);
-                    self.open_number(base + prompt, 0, if take { stored } else { carried.max(1) });
+                    self.open_gold(base + prompt);
                     GOLD_AMOUNT
                 }
             }
@@ -2511,6 +2678,7 @@ impl Game {
             }
             _ => {
                 self.story.set(MENU_STATE, 0);
+                self.story.set(VAULT_ACTIVE, 0);
                 return true;
             }
         };
@@ -2797,11 +2965,16 @@ pub mod picker {
     /// A number from 1 (or 0) to [`super::PICKER_MAX`], digit by digit
     /// (`$434A`): up/down change the digit, left/right move between digits.
     pub const NUMBER: u8 = 5;
-    /// The Vault's windows `$501B` and `$50B0`. Their labels are the port's;
-    /// the ROM draws them from window tiles.
+    /// The Vault's gold amount (`$09:$5439`): five digits of which the first three (ten
+    /// thousands to hundreds) change, [`super::PICKER_DIGIT`] is the place (0 = ten thousands,
+    /// starting at the hundreds); Up/Down change the digit and wrap, Left/Right wrap the place,
+    /// A needs a non-zero amount.
+    pub const GOLD: u8 = 9;
+    /// The Vault's windows `$501B` and `$50B0`: bank `$41` string group 2, ids `$0B` and `$0C`
+    /// (three four-tile labels each). Egg service: the port's labels.
     pub const LISTS: [&[&str]; 3] = [
-        &["STORE", "TAKE OUT", "QUIT"],
-        &["ITEMS", "GOLD"],
+        &["PUT", "TAKE", "EXIT"],
+        &["ITEM", "GOLD", "EXIT"],
         // `$0A:$6186`: the egg service's window.
         &["EVALUATE", "BLESS", "QUIT"],
     ];
@@ -2856,6 +3029,13 @@ pub const GATE_LIST_NAMES: [&str; 16] = [
 /// Native: Vault direction (0 store, 1 take out) and the item picked.
 pub const VAULT_MODE: u16 = 0xf337;
 pub const VAULT_ITEM: u16 = 0xf338;
+/// Native: the Vault menu is open (its pickers draw the ROM's windows).
+pub const VAULT_ACTIVE: u16 = 0xf33f;
+/// Native: the egg service is open.
+pub const EGG_ACTIVE: u16 = 0xf345;
+/// Native: 1 while the egg service shows the chosen egg's INFO page (`$0A:$6653`, bank `$07`
+/// entry 1) after the fee; A or B closes it.
+pub const EGG_INFO: u16 = 0xf348;
 /// `CA65`: the Vault's 40 item slots (`0`/`$FF` empty); `CA4E`: its gold.
 pub const VAULT_ITEMS: u16 = 0xca65;
 pub const VAULT_GOLD: u16 = 0xca4e;

@@ -116,14 +116,48 @@ fn fees_cancel_insufficient_gold_and_progress_survive_loading() {
     g.story.set(0xcab4, 1);
     g.open_arena();
     g.handle_key(13);
+    // `$5DD5`: text `$715`; the page waits for it (state 8) and A does not register.
+    assert!(
+        g.story.pages.join(" ").contains("enough"),
+        "{:?}",
+        g.story.pages
+    );
     g.handle_key(13);
+    close_arena_text(&mut g);
+    close_arena_text(&mut g);
     assert_eq!(g.scene, Scene::Arena);
     assert_eq!(g.gold(), 9);
     g.set_gold(20);
     g.save_game();
     g = resume(&g);
+    g.story.enabled = true;
     assert_eq!(g.scene, Scene::Arena);
     g.handle_key(13);
+    // `$5E0A`: "okay with registering in G class?" then YES/NO; NO prints text +1 instead.
+    close_arena_text(&mut g);
+    for _ in 0..2000 {
+        if g.story.dialogue_ready() {
+            break;
+        }
+        g.tick_story();
+    }
+    g.handle_key(27);
+    for _ in 0..4 {
+        g.tick_story();
+    }
+    assert!(
+        g.story.pages.join(" ").contains("Which class"),
+        "{:?}",
+        g.story.pages
+    );
+    assert_eq!((g.gold(), g.scene), (20, Scene::Arena));
+    close_arena_text(&mut g);
+    g.handle_key(13);
+    close_arena_text(&mut g);
+    g.handle_key(13);
+    for _ in 0..4 {
+        g.tick_story();
+    }
     assert_eq!(g.gold(), 10);
     assert_eq!(g.story.get(0xd9ce), 1);
     assert_eq!(g.scene, Scene::Farm);
@@ -910,4 +944,19 @@ fn arena_matches_refuse_items_and_plan_has_no_orders() {
     g.handle_key(13);
     assert_ne!(g.tactic_menu.map(|m| m.orders), Some(true));
     assert_eq!(g.party[0].tactic, TACTIC_COMMAND as u8);
+}
+
+/// Pages through the arena's text; a question stops at its YES/NO answer. Each press waits
+/// for the page to type out first.
+fn close_arena_text(g: &mut Game) {
+    for _ in 0..100 {
+        for _ in 0..200 {
+            g.tick_story();
+        }
+        if g.story.pages.is_empty() || (g.story.choice && g.story.page + 1 == g.story.pages.len()) {
+            return;
+        }
+        g.handle_key(13);
+    }
+    panic!("text stalled");
 }

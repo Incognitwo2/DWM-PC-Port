@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DWM Port Progress</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a decomp.dev-style progress report, dense and exact
+   IDEA the cartridge's own memory map: every ROM bank a block, sized by its code
+   PICTURE a treemap of banks coloured by how much is ported; click to see functions
+   COLOUR near-black ground, GBC-screen green for ported, cool blue for documented, slate for unexplored
+   TYPE IBM Plex Sans for text, Plex Mono for addresses
+   LAYOUT headline and bars on top, treemap full width, then history and opcode grid side by side; stacks under 900px */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1115);--panel:light-dark(#f4f5f7,#171a20);--ink:light-dark(#15181d,#e8eaee);--mute:light-dark(#5b6370,#99a1ad);--line:light-dark(#dde0e5,#2a2f38);--port:light-dark(#1f9d55,#3fcf73);--doc:light-dark(#3b78d8,#5b95f0);--none:light-dark(#d3d7de,#2c313a);--warn:light-dark(#c98a12,#e0a93a);--bad:light-dark(#c8433a,#e2645a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+code,.mono{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.92em}
+a{color:var(--doc)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(16px,4vw)}
+header.top{border-bottom:1px solid var(--line)}
+header.top .wrap{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between;padding-block:14px}
+.brand{font-weight:700}
+.meta{color:var(--mute);font-size:14px}
+h1{font-size:clamp(30px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:32px 0 6px;text-wrap:balance;font-weight:700}
+.sub{color:var(--mute);font-size:17px;margin:0 0 24px}
+.bars{display:grid;gap:14px;margin-bottom:28px}
+.bar-row{display:grid;grid-template-columns:minmax(110px,170px) minmax(0,1fr);gap:4px 16px;align-items:center}
+.bar-label{font-weight:600;font-size:15px}
+.bar-label span{display:block;font-weight:400;color:var(--mute);font-size:13px}
+.bar{display:flex;height:22px;border-radius:4px;overflow:hidden;background:var(--none)}
+.bar i{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--mute);grid-column:2}
+.legend b{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+h2{font-size:22px;line-height:1.2;margin:0 0 4px}
+.note{color:var(--mute);font-size:14px;margin:0 0 14px}
+section{padding-block:28px;border-top:1px solid var(--line)}
+.crumbs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;font-size:15px}
+.crumbs button{font:inherit;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px 14px;min-height:40px;cursor:pointer}
+.crumbs button:hover{border-color:var(--mute)}
+.crumbs button:focus-visible,.tile:focus-visible{outline:2px solid var(--doc);outline-offset:2px}
+.map{position:relative;height:clamp(380px,58vw,620px);background:var(--bg)}
+.tile{position:absolute;overflow:hidden;border:1px solid var(--bg);border-radius:3px;padding:0;font-size:13px;line-height:1.25;cursor:pointer;color:var(--ink)}
+.lab{display:inline-block;max-width:100%;background:color-mix(in oklab,var(--bg) 85%,transparent);border-radius:3px;padding:1px 5px}
+.tile.big{padding:4px 6px}
+.tile .n{font-family:"IBM Plex Mono",monospace;font-weight:600}
+.tile .r{display:block;color:color-mix(in oklab,var(--ink) 75%,transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile.f{cursor:default}
+#tip{position:fixed;z-index:9;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:13px;max-width:300px;box-shadow:0 4px 18px rgb(0 0 0/.25);display:none}
+#tip b{font-family:"IBM Plex Mono",monospace}
+.two{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:40px}
+.fig{position:relative;height:300px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:13px "IBM Plex Sans",sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.ops{display:grid;grid-template-columns:repeat(auto-fill,minmax(42px,1fr));gap:3px}
+.op{font-family:"IBM Plex Mono",monospace;font-size:13px;text-align:center;padding:6px 0;border-radius:3px;color:var(--ink)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:16px;margin:0 0 18px}
+.stat b{display:block;font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums}
+.stat span{color:var(--mute);font-size:14px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--mute);font-weight:600}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.mini{display:inline-block;width:120px;height:8px;border-radius:2px;background:var(--none);overflow:hidden;vertical-align:middle;display:inline-flex}
+.mini i{display:block;height:100%}
+details summary{cursor:pointer;font-weight:600;min-height:32px}
+footer{color:var(--mute);font-size:14px;padding-block:24px 40px;border-top:1px solid var(--line)}
+@media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.bar-row{grid-template-columns:minmax(0,1fr)}.legend{grid-column:1}.map{height:460px}table{font-size:13px}th,td{padding:6px 4px}}
+@media(prefers-reduced-motion:no-preference){.tile{transition:filter .12s}}
+.tile:hover{filter:brightness(1.15)}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap"><span class="brand">Dragon Warrior Monsters · native port</span><span class="meta" id="meta"></span></div></header>
+<main class="wrap">
+<h1 id="headline">Progress report</h1>
+<p class="sub" id="sub"></p>
+<div class="bars" id="bars"></div>
+
+<section>
+<h2 id="map-title">Banks</h2>
+<p class="note" id="map-note">Each block is a ROM bank, sized by the code found in it and shaded by the share that is ported. Select a bank to see its functions.</p>
+<div class="crumbs" id="crumbs"></div>
+<div class="map" id="map" role="list"></div>
+</section>
+
+<section class="two">
+<div>
+<h2>History</h2>
+<p class="note">Share of the cartridge's code cited by the repository at each commit.</p>
+<div class="fig" id="hist"><svg aria-label="Progress over time"></svg></div>
+</div>
+<div>
+<h2>Event script opcodes</h2>
+<p class="note" id="op-note"></p>
+<div class="ops" id="ops"></div>
+</div>
+</section>
+
+<section>
+<h2>Port</h2>
+<div class="stats" id="stats"></div>
+<details><summary>All banks</summary><div class="scroll"><table id="banks"></table></div></details>
+</section>
+</main>
+<footer><div class="wrap">
+<p>How this is measured: functions are found by following the cartridge's code from its reset and interrupt vectors, through calls, jumps, <code>rst $00</code> jump tables and <code>rst $10</code> far calls. Indirect jumps are not followed, so the totals are a lower bound. A function is <b>ported</b> when an address inside it is cited in <code>src/</code>, and <b>documented</b> when it is cited only in <code>docs/</code>, <code>tools/</code> or <code>tests/</code>. A citation means the port names that routine; it is not a byte-for-byte match. Graphics, text and music banks hold no code and are not counted. Generated by <code>tools/progress_report.py</code>.</p>
+</div></footer>
+<div id="tip"></div>
+<script>
+{
+const R=/*REPORT*/null;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const hex=(n,w)=>"$"+n.toString(16).toUpperCase().padStart(w,"0");
+const pct=(a,b,d=1)=>b?(100*a/b).toFixed(d)+"%":"0%";
+const fmt=n=>n.toLocaleString("en-US");
+const KB=n=>(n/1024).toFixed(1)+" KB";
+
+const banks=R.banks.map(b=>{
+  const s={port:0,doc:0,none:0,pf:0,df:0};
+  for(const f of b.funcs){s[f[2]]+=f[1];if(f[2]==="port")s.pf++;if(f[2]==="doc")s.df++}
+  return {...b,total:s.port+s.doc+s.none,port:s.port,doc:s.doc,pf:s.pf,df:s.df};
+}).filter(b=>b.total>0);
+const total=R.code_bytes,now=R.now;
+const opCount=k=>R.opcodes.filter(o=>o.status===k).length;
+
+$("meta").textContent=`${R.commit}${R.dirty?" + uncommitted":""} · ${R.generated}`;
+$("headline").textContent=`Dragon Warrior Monsters is ${pct(now.port_bytes,total)} ported`;
+$("sub").textContent=`${pct(now.port_bytes+now.doc_bytes,total)} documented · ${fmt(now.port_funcs)} of ${fmt(R.func_count)} functions ported, ${fmt(now.doc_funcs)} more documented`;
+
+const COL={port:"var(--port)",doc:"var(--doc)",none:"var(--none)",verified:"var(--port)",partial:"var(--warn)",approximated:"var(--warn)",unused:"var(--none)",elsewhere:"var(--doc)"};
+const LBL={port:"Ported",doc:"Documented",none:"Unexplored",verified:"Verified",partial:"Partly verified",approximated:"Approximated",unused:"Unused by any script",elsewhere:"Tracked in gate checklist"};
+const bar=(label,sub,parts)=>{
+  const sum=parts.reduce((a,p)=>a+p[1],0);
+  return `<div class="bar-row"><div class="bar-label">${esc(label)}<span>${esc(sub)}</span></div>
+  <div class="bar" role="img" aria-label="${esc(parts.map(p=>LBL[p[0]]+" "+pct(p[1],sum)).join(", "))}">${parts.filter(p=>p[0]!=="none").map(p=>`<i style="width:${100*p[1]/sum}%;background:${COL[p[0]]}"></i>`).join("")}</div>
+  <div class="legend">${parts.map(p=>`<span><b style="background:${COL[p[0]]}"></b>${LBL[p[0]]} ${pct(p[1],sum)}</span>`).join("")}</div></div>`;
+};
+const opParts=["verified","partial","approximated","elsewhere","unused"].map(k=>[k,opCount(k)]).filter(p=>p[1]);
+$("bars").innerHTML=
+  bar("Code",KB(total),[["port",now.port_bytes],["doc",now.doc_bytes],["none",total-now.port_bytes-now.doc_bytes]])+
+  bar("Functions",fmt(R.func_count),[["port",now.port_funcs],["doc",now.doc_funcs],["none",R.func_count-now.port_funcs-now.doc_funcs]])+
+  bar("Event opcodes",`${R.opcodes.length} in the script VM`,opParts);
+
+/* Squarified treemap: items [{v,...}] into rect, returns [{x,y,w,h,item}] */
+function squarify(items,x,y,w,h){
+  const out=[],sum=items.reduce((a,i)=>a+i.v,0);if(!sum)return out;
+  const scale=w*h/sum;let rest=items.map(i=>({...i,a:i.v*scale}));
+  while(rest.length){
+    const short=Math.min(w,h);let row=[],best=Infinity;
+    for(const it of rest){
+      const r=[...row,it],s=r.reduce((a,i)=>a+i.a,0),mx=Math.max(...r.map(i=>i.a)),mn=Math.min(...r.map(i=>i.a));
+      const worst=Math.max(short*short*mx/(s*s),s*s/(short*short*mn));
+      if(worst>best)break;best=worst;row=r;
+    }
+    rest=rest.slice(row.length);const s=row.reduce((a,i)=>a+i.a,0);
+    if(w>=h){const cw=s/h;let cy=y;for(const i of row){const ch=i.a/cw;out.push({x,y:cy,w:cw,h:ch,item:i});cy+=ch}x+=cw;w-=cw}
+    else{const rh=s/w;let cx=x;for(const i of row){const cw=i.a/rh;out.push({x:cx,y,w:cw,h:rh,item:i});cx+=cw}y+=rh;h-=rh}
+  }
+  return out;
+}
+let view=null;
+const tip=$("tip");
+const showTip=(e,html)=>{tip.innerHTML=html;tip.style.display="block";const x=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8),y=Math.min(e.clientY+14,innerHeight-tip.offsetHeight-8);tip.style.left=x+"px";tip.style.top=y+"px"};
+const hideTip=()=>{tip.style.display="none"};
+/* Each bank tile fills from the bottom: ported, then documented, then unexplored. */
+function shade(b){const p=(100*b.port/b.total).toFixed(2),d=(100*(b.port+b.doc)/b.total).toFixed(2);
+  return `linear-gradient(to top,var(--port) 0 ${p}%,var(--doc) ${p}% ${d}%,var(--none) ${d}% 100%)`}
+function drawMap(){
+  const el=$("map"),W=el.clientWidth,H=el.clientHeight;hideTip();
+  if(view===null){
+    $("map-title").textContent="Banks";
+    $("map-note").textContent="Each block is a ROM bank, sized by the code found in it. It fills from the bottom with the share that is ported, then documented. Select a bank to see its functions.";
+    $("crumbs").innerHTML=`<span class="meta">${banks.length} banks with code · ${KB(total)}</span>`;
+    const t=squarify([...banks].sort((a,b)=>b.total-a.total).map(b=>({v:b.total,b})),0,0,W,H);
+    el.innerHTML=t.map((r,i)=>{const b=r.item.b,big=r.w>56&&r.h>34;
+      return `<div class="tile${big?" big":""}" role="listitem" tabindex="0" data-i="${i}" style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;background:${shade(b)}">${big?`<span class="lab"><span class="n">${hex(b.bank,2)}</span> ${pct(b.port,b.total,0)}<span class="r">${esc(b.role)}</span></span>`:""}</div>`}).join("");
+    el.querySelectorAll(".tile").forEach(d=>{const b=t[d.dataset.i].item.b;
+      const open=()=>{view=b.bank;drawMap()};
+      d.onclick=open;d.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open()}};
+      d.onmousemove=e=>showTip(e,`<b>Bank ${hex(b.bank,2)}</b>${b.role?" · "+esc(b.role):""}<br>${KB(b.total)} code · ${b.funcs.length} functions<br>Ported ${pct(b.port,b.total)} (${b.pf}) · documented ${pct(b.doc,b.total)} (${b.df})`);
+      d.onmouseleave=hideTip});
+  }else{
+    const b=banks.find(x=>x.bank===view);
+    $("map-title").textContent=`Bank ${hex(b.bank,2)}${b.role?": "+b.role:""}`;
+    $("map-note").textContent="Each block is one function, sized by its code bytes. Hover to see where the repository cites it; Escape goes back.";
+    $("crumbs").innerHTML=`<button id="back" type="button">All banks</button><span class="meta">${b.funcs.length} functions · ${KB(b.total)} · ported ${pct(b.port,b.total)}, documented ${pct(b.doc,b.total)}</span>`;
+    $("back").onclick=()=>{view=null;drawMap();$("map").querySelector(".tile")?.focus()};
+    const t=squarify(b.funcs.filter(f=>f[1]>0).sort((x,y)=>y[1]-x[1]).map(f=>({v:f[1],f})),0,0,W,H);
+    el.innerHTML=t.map((r,i)=>{const f=r.item.f;
+      const big=r.w>64&&r.h>22;return `<div class="tile f${big?" big":""}" role="listitem" data-i="${i}" style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;background:${COL[f[2]]}">${big?`<span class="lab n">${hex(f[0],4)}</span>`:""}</div>`}).join("");
+    el.querySelectorAll(".tile").forEach(d=>{const f=t[d.dataset.i].item.f;
+      d.onmousemove=e=>showTip(e,`<b>${hex(b.bank,2)}:${hex(f[0],4).slice(1)}</b> · ${fmt(f[1])} bytes<br>${LBL[f[2]]}${f[3]?` in <code>${esc(f[3])}</code>`:""}`);
+      d.onmouseleave=hideTip});
+  }
+}
+addEventListener("keydown",e=>{if(e.key==="Escape"&&view!==null){view=null;drawMap()}});
+const mapObs=new ResizeObserver(drawMap);mapObs.observe($("map"));
+
+/* History */
+function drawHist(){
+  const s=$("hist").querySelector("svg"),W=s.clientWidth,H=s.clientHeight,h=R.history;
+  if(!h.length){s.innerHTML=`<text x="0" y="20">History not generated (--no-history).</text>`;return}
+  const pts=[...h];if(R.dirty)pts.push({...now,t:Date.now()/1000,sha:"working tree"});
+  const m={l:44,r:16,t:12,b:28},iw=W-m.l-m.r,ih=H-m.t-m.b;
+  const t0=pts[0].t,t1=pts[pts.length-1].t;
+  const top=Math.max(10,Math.ceil(100*(pts[pts.length-1].port_bytes+pts[pts.length-1].doc_bytes)/total/10)*10);
+  const X=t=>m.l+iw*(t-t0)/Math.max(1,t1-t0),Y=v=>m.t+ih*(1-100*v/total/top);
+  const step=k=>pts.map((p,i)=>`${i?"H"+X(p.t).toFixed(1)+"V":"M"+X(p.t).toFixed(1)+","}${Y(k(p)).toFixed(1)}`).join("");
+  const area=k=>`${step(k)}V${Y(0)}H${X(t0)}Z`;
+  const grid=[];for(let v=0;v<=top;v+=top>40?20:10)grid.push(`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v*total/100)}" y2="${Y(v*total/100)}" stroke="var(--line)"/><text x="${m.l-8}" y="${Y(v*total/100)+4}" text-anchor="end">${v}%</text>`);
+  const days=[];const d0=new Date(t0*1000);d0.setHours(0,0,0,0);
+  const span=(t1-t0)/86400,every=W<520?Math.ceil(span/3):Math.max(1,Math.ceil(span/6));
+  for(let d=new Date(d0);d.getTime()/1000<=t1;d.setDate(d.getDate()+every)){if(d.getTime()/1000>=t0)days.push(`<text x="${X(d.getTime()/1000)}" y="${H-8}" text-anchor="middle">${d.toLocaleDateString("en-US",{month:"short",day:"numeric"})}</text>`)}
+  const last=pts[pts.length-1];
+  s.innerHTML=grid.join("")+days.join("")+
+    `<path d="${area(p=>p.port_bytes+p.doc_bytes)}" fill="var(--doc)" opacity=".55"/><path d="${area(p=>p.port_bytes)}" fill="var(--port)"/>`+
+    `<text x="${m.l+8}" y="${m.t+14}" style="fill:var(--ink)">Ported ${pct(last.port_bytes,total)} · documented ${pct(last.port_bytes+last.doc_bytes,total)}</text>`+
+    `<rect id="hov" x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent"/>`;
+  s.querySelector("#hov").onmousemove=e=>{const bx=s.getBoundingClientRect(),t=t0+(e.clientX-bx.left-m.l)/iw*(t1-t0);
+    let p=pts[0];for(const q of pts)if(q.t<=t)p=q;
+    showTip(e,`<b>${esc(p.sha)}</b> ${esc(p.subject||"")}<br>${new Date(p.t*1000).toLocaleString("en-US",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})}<br>Ported ${pct(p.port_bytes,total)} · documented ${pct(p.port_bytes+p.doc_bytes,total)}`)};
+  s.querySelector("#hov").onmouseleave=hideTip;
+}
+const histObs=new ResizeObserver(drawHist);histObs.observe($("hist"));
+
+/* Opcodes */
+const byOp=new Map(R.opcodes.map(o=>[o.op,o]));const maxOp=Math.max(...R.opcodes.map(o=>o.op));
+const cells=[];for(let i=0;i<=maxOp;i++){const o=byOp.get(i)||{op:i,status:"unused",meaning:"Not in the parity table"};cells.push(o)}
+$("ops").innerHTML=cells.map((o,i)=>`<div class="op" data-i="${i}" style="background:${COL[o.status]}">${hex(o.op,2).slice(1)}</div>`).join("");
+$("ops").querySelectorAll(".op").forEach(d=>{const o=cells[d.dataset.i];d.onmousemove=e=>showTip(e,`<b>${hex(o.op,2)}</b> ${LBL[o.status]}<br>${esc(o.meaning)}`);d.onmouseleave=hideTip});
+$("op-note").textContent=`${opCount("verified")} of ${R.opcodes.length} opcodes verified against the cartridge, from docs/STORY_PARITY.md.`;
+
+/* Stats + bank table */
+$("stats").innerHTML=[[fmt(R.rust_lines),`lines of Rust in ${R.rust_files} files`],[fmt(R.rust_tests),"Rust tests"],[fmt(R.py_tests),"ROM-oracle Python tests"],[fmt(R.history.length),"commits"]].map(s=>`<div class="stat"><b>${s[0]}</b><span>${s[1]}</span></div>`).join("");
+$("banks").innerHTML=`<thead><tr><th>Bank</th><th>Role</th><th class="num">Code</th><th class="num">Functions</th><th class="num">Ported</th><th class="num">Documented</th><th>Progress</th></tr></thead><tbody>`+
+  banks.map(b=>`<tr><td class="mono">${hex(b.bank,2)}</td><td>${esc(b.role)}</td><td class="num">${fmt(b.total)}</td><td class="num">${b.funcs.length}</td><td class="num">${pct(b.port,b.total)}</td><td class="num">${pct(b.doc,b.total)}</td><td><span class="mini"><i style="width:${100*b.port/b.total}%;background:var(--port)"></i><i style="width:${100*b.doc/b.total}%;background:var(--doc)"></i></span></td></tr>`).join("")+"</tbody>";
+}
+</script>
+</body>
+</html>

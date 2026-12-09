@@ -19,6 +19,8 @@ enum LetterSheet {
     Farm,
     /// `$2E:$1E`-`$20` at `$9000`/`$8800`/`$8A00` (the naming screen).
     Naming,
+    /// `$2E:$13` at `$8800` (the egg service, `$0A:$6095`).
+    Egg,
 }
 impl Canvas<'_> {
     fn ui_color(&self, index: u8) -> Color {
@@ -61,40 +63,55 @@ impl Canvas<'_> {
         }
     }
     fn ui_text(&mut self, x: i32, y: i32, text: impl AsRef<str>) {
-        for (i, ch) in text.as_ref().chars().enumerate() {
-            let code = match ch {
-                '0'..='9' => ch as usize - '0' as usize,
-                'A'..='Z' => 0x24 + ch as usize - 'A' as usize,
-                'a'..='z' => 0x3e + ch as usize - 'a' as usize,
-                ' ' => 0x62,
-                '\'' => 0x5c,
-                '>' => 0x5d,
-                ',' => 0x5e,
-                '.' => 0x5f,
-                '!' => 0x63,
-                '?' => 0x64,
-                '-' => 0x9c,
-                '/' => 0x9e,
-                '+' => 0xa2,
-                ':' => 0xa3,
-                ';' => 0x60,
-                '"' => 0x65,
-                '[' => 0x96,
-                ']' => 0x97,
-                '&' => 0xb6,
-                '*' => 0x9f,
-                '~' => 0x9d,
-                '(' => 0xa0,
-                ')' => 0xa1,
-                '♂' => 0xa7,
-                '♀' => 0xa8,
-                '★' => 0xac,
-                '…' => 0x61,
-                _ => 0x64,
+        // The typer draws a contraction (`'t`, `'s` ..., codes `$66`-`$71`) as one tile, which
+        // the extracted text spells with two characters.
+        let chars: Vec<char> = text.as_ref().chars().collect();
+        let (mut i, mut tile) = (0, 0);
+        while i < chars.len() {
+            let ch = chars[i];
+            i += 1;
+            let contraction = (ch == '\'' && tile > 0 && chars[i - 2].is_alphabetic())
+                .then(|| chars.get(i).and_then(|c| "ltsrmyvdecnT".find(*c)))
+                .flatten();
+            let code = if let Some(n) = contraction {
+                i += 1;
+                0x66 + n
+            } else {
+                match ch {
+                    '0'..='9' => ch as usize - '0' as usize,
+                    'A'..='Z' => 0x24 + ch as usize - 'A' as usize,
+                    'a'..='z' => 0x3e + ch as usize - 'a' as usize,
+                    ' ' => 0x62,
+                    '\'' => 0x5c,
+                    '>' => 0x5d,
+                    ',' => 0x5e,
+                    '.' => 0x5f,
+                    '!' => 0x63,
+                    '?' => 0x64,
+                    '-' => 0x9c,
+                    '/' => 0x9e,
+                    '+' => 0xa2,
+                    ':' => 0xa3,
+                    ';' => 0x60,
+                    '"' => 0x65,
+                    '[' => 0x96,
+                    ']' => 0x97,
+                    '&' => 0xb6,
+                    '*' => 0x9f,
+                    '~' => 0x9d,
+                    '(' => 0xa0,
+                    ')' => 0xa1,
+                    '♂' => 0xa7,
+                    '♀' => 0xa8,
+                    '★' => 0xac,
+                    '…' => 0x61,
+                    _ => 0x64,
+                }
             };
-            if x + i as i32 * 8 + 8 <= 160 {
-                self.ui_tile(x + i as i32 * 8, y, ROM_TEXT_FONT, code);
+            if x + tile * 8 + 8 <= 160 {
+                self.ui_tile(x + tile * 8, y, ROM_TEXT_FONT, code);
             }
+            tile += 1;
         }
     }
     /// Menu text from the screen's own letter sheet, then the shared window
@@ -128,6 +145,7 @@ impl Canvas<'_> {
                 LetterSheet::Shop => (ROM_SHOP_LETTERS, ""),
                 LetterSheet::Farm => (ROM_FARM_LETTERS, ""),
                 LetterSheet::Naming => (ROM_NAME_FONT, ""),
+                LetterSheet::Egg => (ROM_EGG_LETTERS, ""),
             };
             let own = match sheet {
                 LetterSheet::Field => letters.find(ch),
@@ -137,7 +155,7 @@ impl Canvas<'_> {
                     .find(ch)
                     .map(|i| 0x10 + i)
                     .or((ch == 'X').then_some(0x22)),
-                LetterSheet::Naming => None,
+                LetterSheet::Naming | LetterSheet::Egg => None,
             };
             if let Some(tile) = own {
                 self.ui_tile(x, y, tiles, tile);
@@ -197,6 +215,7 @@ impl Canvas<'_> {
                     self.ui_tile(tx, ty, ROM_FARM_LETTERS, t - 0x80)
                 }
                 (LetterSheet::Naming, 0..=0xa3) => self.ui_tile(tx, ty, ROM_NAME_FONT, t),
+                (LetterSheet::Egg, 0x80..=0xaf) => self.ui_tile(tx, ty, ROM_EGG_LETTERS, t - 0x80),
                 _ => {}
             }
         }
@@ -443,23 +462,65 @@ impl Canvas<'_> {
         if g.story.pages.is_empty()
             && let Some(id) = g.library_page()
         {
-            // The Library page (`$12:$63D0`): portrait, name, the two
-            // breeding parents (bank `$4D` group 0; a family's icon is font
-            // tile `$10` + family), three lines of description (group 1)
-            // and the species' three skills. The layout is the port's.
-            self.window(0, 0, 20, 18);
+            // The Library page (`$12:$63D0`): a fixed 20 by 18 tile frame (bank `$2E` entry `$14`
+            // tiles `$01`-`$13`), the portrait (36 tiles at `$80`) in columns 1-6, the species name
+            // (bank `$41` group 5, nine tiles) at column 9, the two breeding parents (bank `$4D`
+            // group 0; a family's icon is font tile `$10` + family) at column 10 of rows 4 and 6,
+            // the three skills (group 6, nine tiles) at column 10 of rows 8-10, and three lines of
+            // description (group 1, eighteen tiles) at rows 12, 14 and 16.
+            self.fill(0, 0, 160, 144, self.ui_color(1));
+            let mut frame = [[0usize; 20]; 18];
+            frame[0].fill(2);
+            frame[0][0] = 1;
+            frame[0][19] = 3;
+            for row in frame.iter_mut().take(17).skip(1) {
+                row[0] = 4;
+                row[19] = 5;
+            }
+            frame[17].fill(8);
+            frame[17][0] = 6;
+            frame[17][1] = 7;
+            frame[17][19] = 9;
+            frame[2][8] = 0x0a;
+            frame[2][9..18].fill(0x0b);
+            frame[2][18] = 0x0c;
+            frame[4][7] = 0x11;
+            frame[5][7] = 0x12;
+            frame[7][1] = 0x0d;
+            frame[7][2..18].fill(0x0e);
+            frame[7][18] = 0x0f;
+            frame[9][1..9].fill(0x10);
+            frame[13][1..19].fill(0x13);
+            frame[15][1..19].fill(0x13);
+            for (row, tiles) in frame.iter().enumerate() {
+                for (col, &tile) in tiles.iter().enumerate() {
+                    if tile != 0 {
+                        self.ui_tile(
+                            col as i32 * 8,
+                            row as i32 * 8,
+                            ROM_LIBRARY_FRAME_TILES,
+                            tile,
+                        );
+                    }
+                }
+            }
             self.monster_portrait(8, 8, id);
             let s = species(id);
-            self.ui_text(64, 12, s.name);
+            self.ui_text(72, 8, truncate(s.name, 9));
             if let Some(parents) = ROM_LIBRARY_PARENTS.get(id) {
                 for (row, &(family, name)) in parents.iter().enumerate() {
-                    let (x, y) = (64, 28 + row as i32 * 12);
+                    let (x, y) = (80, 32 + row as i32 * 16);
                     if family == 0 {
                         self.ui_text(x, y, name);
                     } else {
                         self.ui_tile(x, y, ROM_TEXT_FONT, 0x10 + usize::from(family - 1));
                         self.ui_text(x + 8, y, name);
                     }
+                }
+            }
+            for (row, &skill) in s.skills.iter().take(3).enumerate() {
+                if let Some(k) = SKILLS.get(skill) {
+                    self.ui_text(80, 64 + row as i32 * 8, truncate(k.name, 9));
                 }
             }
             for (row, line) in ROM_LIBRARY_TEXT
@@ -469,35 +530,67 @@ impl Canvas<'_> {
                 .lines()
                 .enumerate()
             {
-                self.ui_text(8, 64 + row as i32 * 10, line);
-            }
-            for (row, &skill) in s.skills.iter().enumerate() {
-                if let Some(k) = SKILLS.get(skill) {
-                    self.ui_text(16, 100 + row as i32 * 11, truncate(k.name, 12));
-                }
+                self.ui_text(8, 96 + row as i32 * 16, line);
             }
             return;
         }
         if g.story.pages.is_empty()
             && let Some(page) = g.gate_list_page()
         {
-            // `$09:$5F24`: eight gates a page, each name followed by its
-            // boss's species name once cleared (`$6004`: bank `$41` string
-            // group 5; group 2 entry `$6F`, an empty string, otherwise), and
-            // a `$E7` marker whenever more than eight gates are listed. The
-            // ROM's 9-tile strip shows up to nine letters; 8-pixel text fits 7.
+            // `$09:$5F24`: the full-screen window `$6CDE`, eight gates a page; row 2n + 1 holds the
+            // gate's name picture (nine tiles of bank `$56` resource `$0F` + gate, `$5FE4`) from
+            // column 1 and its boss's species name (`$6004`: bank `$41` string group 5; group 2
+            // entry `$6F`, an empty string, otherwise) from column 10, and a `$E7` marker when
+            // more than eight gates are listed.
             let gates = g.gate_list();
-            self.window(0, 0, 20, 18);
-            for (row, (name, boss)) in gates.iter().skip(page * 8).take(8).enumerate() {
+            self.fill(0, 136, 160, 8, self.ui_color(1));
+            self.rom_window(9, 0x6cde, LetterSheet::Field);
+            for (row, (index, boss)) in gates.iter().skip(page * 8).take(8).enumerate() {
                 let y = 8 + row as i32 * 16;
-                self.ui_text(8, y, format!("{name}:"));
+                for t in 0..9 {
+                    self.ui_tile(8 + t as i32 * 8, y, ROM_GATE_NAME_TILES, index * 9 + t);
+                }
                 if let Some(id) = *boss {
-                    self.ui_text(96, y, truncate(species(id).name, 7));
+                    self.ui_text(80, y, truncate(species(id).name, 9));
                 }
             }
             if gates.len() > 8 {
-                self.ui_text(144, 136, ">");
+                // `$5F44`: `$E7` at tilemap offset `$0212`, column 18 of row 16, and the page
+                // digit before it (`$43C0`); both replace the border's tiles.
+                self.fill(136, 128, 16, 8, self.ui_color(1));
+                self.window_digits(136, 128, &format!("{}", page + 1));
+                self.ui_tile(144, 128, ROM_WINDOW_TILES, 0xe7 - 0xd0);
             }
+            return;
+        }
+        if g.story.pages.is_empty()
+            && matches!(
+                g.story.get(crate::story::PICKER),
+                crate::story::picker::FAMILIES | crate::story::picker::FAMILY_SPECIES
+            )
+        {
+            self.library_lists(g);
+            return;
+        }
+        if g.story.pages.is_empty()
+            && g.story.get(crate::story::VAULT_ACTIVE) != 0
+            && self.vault_screen(g)
+        {
+            return;
+        }
+        if g.story.pages.is_empty()
+            && g.story.get(crate::story::EGG_INFO) != 0
+            && let Some(m) = g.roster_get(usize::from(g.story.get(crate::story::VAULT_ITEM)))
+        {
+            // `$07:$01`: the INFO page of the egg being evaluated.
+            self.fill(0, 0, 160, 144, PAPER);
+            self.info_page(m);
+            return;
+        }
+        if g.story.pages.is_empty()
+            && g.story.get(crate::story::EGG_ACTIVE) != 0
+            && self.egg_screen(g)
+        {
             return;
         }
         if g.story.pages.is_empty()
@@ -520,6 +613,18 @@ impl Canvas<'_> {
             }
             let options = g.picker_options();
             let cursor = usize::from(g.story.get(crate::story::PICKER_CURSOR));
+            if g.story.get(crate::story::PICKER) == crate::story::picker::PARTY {
+                // `$12:$724E`: the party window, three slots of a four-tile name.
+                self.rom_window(0x12, 0x724e, LetterSheet::Farm);
+                for (row, line) in options.iter().enumerate().take(3) {
+                    let y = 24 + row as i32 * 16;
+                    self.ui_text(16, y, truncate(line, 4));
+                    if row == cursor {
+                        self.ui_tile(8, y, ROM_WINDOW_TILES, 0x18);
+                    }
+                }
+                return;
+            }
             let top = cursor.saturating_sub(4);
             let shown = options.len().clamp(1, 5) as i32;
             self.window(0, 0, 12, shown * 2 + 2);
@@ -559,7 +664,13 @@ impl Canvas<'_> {
             }
         }
         if let Some(page) = g.story.pages.get(g.story.page) {
-            let y = if g.farm.is_some() || g.scene == Scene::Shop {
+            if g.story.get(crate::story::EGG_ACTIVE) != 0 {
+                self.egg_screen(g);
+            }
+            let services = g.story.get(crate::story::EGG_ACTIVE) != 0
+                || g.story.get(crate::story::VAULT_ACTIVE) != 0;
+            let y = if g.farm.is_some() || services || matches!(g.scene, Scene::Shop | Scene::Arena)
+            {
                 // `$12:$44CB` (farm) and `$09:$45F3` (shop) keep the `$2E07` window at rows
                 // 13-17, whatever the player's position (`tests/rom_screens.rs`).
                 self.window(0, 104, 20, 5);
@@ -586,10 +697,30 @@ impl Canvas<'_> {
             if g.story.frame & 16 == 0 {
                 self.ui_tile(80, y + 32, ROM_WINDOW_TILES, 0xea - 0xd0);
             }
-            if g.story.choice && g.story.page + 1 == g.story.pages.len() && g.scene == Scene::Shop {
+            if g.story.choice && g.story.page + 1 == g.story.pages.len() && g.scene == Scene::Arena
+            {
+                // `$09:$6ED5` (`$5E14`): the arena's YES/NO box.
+                self.rom_window(9, 0x6ed5, LetterSheet::Shop);
+                self.menu_text(120, 72 + g.story.answer as i32 * 16, LetterSheet::Shop, ">");
+            } else if g.story.choice
+                && g.story.page + 1 == g.story.pages.len()
+                && g.scene == Scene::Shop
+            {
                 // `$09:$6EFA`: the shop's own YES/NO box, column 14 of row 8.
                 self.rom_window(9, 0x6efa, LetterSheet::Shop);
                 self.menu_text(120, 72 + g.story.answer as i32 * 16, LetterSheet::Shop, ">");
+            } else if g.story.choice
+                && g.story.page + 1 == g.story.pages.len()
+                && g.story.get(crate::story::EGG_ACTIVE) != 0
+            {
+                // `$0A:$79ED`: the egg service's YES/NO window at (0,8).
+                self.rom_window(0xa, 0x79ed, LetterSheet::Egg);
+                self.ui_tile(
+                    8,
+                    72 + g.story.answer as i32 * 16,
+                    ROM_WINDOW_TILES,
+                    0xe8 - 0xd0,
+                );
             } else if g.story.choice && g.story.page + 1 == g.story.pages.len() {
                 self.window(104, 56, 7, 5);
                 self.ui_text(120, 64, "YES");
@@ -2165,7 +2296,12 @@ impl Canvas<'_> {
                 self.ui_text(8, y, "★");
             }
             if id == selected {
-                self.menu_text(16, y, LetterSheet::Shop, ">");
+                if g.story.pages.is_empty() && g.story.get(0xf781) < 2 {
+                    self.menu_text(16, y, LetterSheet::Shop, ">");
+                } else {
+                    // A chosen row (bit 7 of `C8E2`, `$42F1`) shows `$E9` under its text.
+                    self.ui_tile(16, y, ROM_WINDOW_TILES, 0xe9 - 0xd0);
+                }
             }
             self.ui_text(24, y, crate::arena::CLASS_NAMES[id]);
             self.ui_text(40, y, "CLASS");
@@ -2177,20 +2313,237 @@ impl Canvas<'_> {
             );
         }
         self.window(0, 104, 20, 5);
-        let prompt = if g.story.get(0xf781) != 0 {
-            format!(
-                "ENTER {} CLASS?\nFEE {}G",
-                crate::arena::CLASS_NAMES[selected],
-                ROM_ARENA_FEES[selected]
-            )
-        } else if g.status.is_empty() {
-            "WHICH CLASS?".into()
-        } else {
-            g.status.clone()
-        };
-        for (row, line) in prompt.lines().take(2).enumerate() {
-            self.ui_text(8, 112 + row as i32 * 16, line);
+        // The window's text is the script's own (`$710` + n), printed as story pages.
+        if g.story.pages.is_empty() {
+            for (row, line) in g.status.lines().take(2).enumerate() {
+                self.ui_text(8, 112 + row as i32 * 16, line);
+            }
         }
+    }
+    /// The question beside an open picker, in the text window's place (`$06:$6858`, rows 13-17).
+    fn picker_prompt_window(&mut self, g: &Game) {
+        if let Some(prompt) = g.picker_prompt() {
+            self.window(0, 104, 20, 5);
+            for (row, line) in prompt.lines().take(2).enumerate() {
+                self.ui_text(8, 112 + row as i32 * 16, line);
+            }
+        }
+    }
+    /// The Vault's pickers (`$09:$4EF9`): the label window `$7838` (bank `$41` group 2 ids `$0B`
+    /// and `$0C`: three four-tile labels), the carried gold in `$6F1F`, the item list `$7153`
+    /// (four names of group 8 a page, page digit and `$E7` in the border) and the quantity
+    /// window `$7044` (two digits, `$E5`, the most). Returns false for the screens not yet
+    /// drawn from the ROM (the gold amount).
+    fn vault_screen(&mut self, g: &Game) -> bool {
+        use crate::story::{MENU_STATE, PICKER_CURSOR, picker};
+        let state = g.story.get(MENU_STATE);
+        if !matches!(state, 2 | 4 | 6 | 7 | 12) {
+            return false;
+        }
+        let cursor = usize::from(g.story.get(PICKER_CURSOR));
+        self.fill(0, 0, 160, 104, self.ui_color(1));
+        self.rom_window(9, 0x7838, LetterSheet::Field);
+        self.rom_window(9, 0x6f1f, LetterSheet::Field);
+        let labels = if state == 2 {
+            picker::LISTS[0]
+        } else {
+            picker::LISTS[1]
+        };
+        for (row, label) in labels.iter().enumerate() {
+            self.ui_text(16, 8 + row as i32 * 16, label);
+        }
+        let gold = format!("{}", g.gold());
+        self.window_digits((19 - gold.len() as i32) * 8, 8, &gold);
+        // The kind's own cursor dims once an item list is open.
+        let (kind_row, kind_tile) = match state {
+            2 | 4 => (cursor, 0xe8),
+            12 => (1, 0xe9),
+            _ => (0, 0xe9),
+        };
+        self.ui_tile(
+            8,
+            8 + kind_row as i32 * 16,
+            ROM_WINDOW_TILES,
+            kind_tile - 0xd0,
+        );
+        if state == 12 {
+            // `$09:$53E9`: the amount `$71CA` (five digit cells from column 14, the place's cell
+            // shows `$E6` while the cursor blinks) over the stored gold `$71E7`.
+            let (value, _, place) = g.picker_number();
+            self.rom_window(9, 0x71ca, LetterSheet::Field);
+            self.window_digits(112, 32, &format!("{value:05}"));
+            if g.story.frame & 16 != 0 {
+                let x = (14 + i32::from(place)) * 8;
+                self.fill(x, 32, 8, 8, self.ui_color(1));
+                self.ui_tile(x, 32, ROM_WINDOW_TILES, 0xe6 - 0xd0);
+            }
+            self.rom_window(9, 0x71e7, LetterSheet::Field);
+            self.ui_text(56, 88, "ITEM");
+            let stored = format!("{}", g.vault_gold());
+            self.window_digits((19 - stored.len() as i32) * 8, 88, &stored);
+            self.picker_prompt_window(g);
+            return true;
+        }
+        if state >= 6 {
+            self.rom_window(9, 0x7153, LetterSheet::Field);
+            let options = g.picker_items();
+            let at = if state == 6 {
+                cursor
+            } else {
+                // The quantity box has the picked item's row dimmed.
+                let picked = usize::from(g.story.get(crate::story::VAULT_ITEM));
+                options
+                    .iter()
+                    .position(|&(id, _)| id == picked)
+                    .unwrap_or(0)
+            };
+            let page = at / 4;
+            for (row, (id, _)) in options.iter().skip(page * 4).take(4).enumerate() {
+                let name = ITEMS.get(*id).map_or("?", |i| i.name);
+                self.ui_text(80, 32 + row as i32 * 16, truncate(name, 9));
+            }
+            if options.len() > 4 {
+                self.fill(136, 88, 16, 8, self.ui_color(1));
+                self.window_digits(136, 88, &format!("{}", page + 1));
+                self.ui_tile(144, 88, ROM_WINDOW_TILES, 0xe7 - 0xd0);
+            }
+            let tile = if state == 6 { 0xe8 } else { 0xe9 };
+            self.ui_tile(72, 32 + (at % 4) as i32 * 16, ROM_WINDOW_TILES, tile - 0xd0);
+        }
+        if state == 7 {
+            let (value, _, place) = g.picker_number();
+            self.rom_window(9, 0x7044, LetterSheet::Field);
+            self.window_digits(8, 88, &format!("{value:02}"));
+            if g.story.frame & 16 != 0 {
+                // `$09:$45B2`: the place's digit becomes `$E6` while the cursor blinks.
+                let x = 8 + (1 - i32::from(place.min(1))) * 8;
+                self.fill(x, 88, 8, 8, self.ui_color(1));
+                self.ui_tile(x, 88, ROM_WINDOW_TILES, 0xe6 - 0xd0);
+            }
+            let most = format!("{}", g.picker_most());
+            self.window_digits((6 - most.len() as i32) * 8, 88, &most);
+        }
+        self.picker_prompt_window(g);
+        true
+    }
+    /// The egg service (`$0A:$6095`): the label window `$77D7` (EVALUATE, BLESS, EXIT drawn from
+    /// window tiles), the carried gold `$6F86`, the egg list `$781F` at (7,4) (four species
+    /// names of group 5 a page, `P` for a party member, page digit and `$E7`) and the YES/NO
+    /// window `$79ED` at (0,8). Returns false for the screens still native (the INFO page).
+    fn egg_screen(&mut self, g: &Game) -> bool {
+        use crate::story::{MENU_STATE, PICKER_CURSOR, VAULT_ITEM};
+        let state = g.story.get(MENU_STATE);
+        // 2 main; 3/11 egg list; 4/12 confirm.
+        if !matches!(state, 2 | 3 | 4 | 11 | 12) {
+            return false;
+        }
+        let asking = matches!(state, 4 | 12);
+        let cursor = usize::from(g.story.get(PICKER_CURSOR));
+        self.fill(0, 0, 160, 104, self.ui_color(1));
+        self.rom_window(0xa, 0x77d7, LetterSheet::Egg);
+        self.rom_window(0xa, 0x6f86, LetterSheet::Egg);
+        let gold = format!("{}", g.gold());
+        self.window_digits((19 - gold.len() as i32) * 8, 8, &gold);
+        let blessing = matches!(state, 11 | 12);
+        let (kind_row, kind_tile) = match state {
+            2 => (cursor, 0xe8),
+            _ => (usize::from(blessing), 0xe9),
+        };
+        self.ui_tile(
+            8,
+            8 + kind_row as i32 * 16,
+            ROM_WINDOW_TILES,
+            kind_tile - 0xd0,
+        );
+        if state != 2 {
+            self.rom_window(0xa, 0x781f, LetterSheet::Field);
+            let eggs = g.egg_slots();
+            let at = if asking {
+                let picked = usize::from(g.story.get(VAULT_ITEM));
+                eggs.iter().position(|&slot| slot == picked).unwrap_or(0)
+            } else {
+                cursor
+            };
+            let page = at / 4;
+            let party = g.party.len();
+            for (row, &slot) in eggs.iter().skip(page * 4).take(4).enumerate() {
+                let y = 40 + row as i32 * 16;
+                if let Some(m) = g.party.iter().chain(&g.reserve).nth(slot) {
+                    self.ui_text(72, y, truncate(species(m.species).name, 9));
+                }
+                if slot < party {
+                    self.ui_text(144, y, "P");
+                }
+            }
+            if eggs.len() > 4 {
+                self.fill(136, 96, 16, 8, self.ui_color(1));
+                self.window_digits(136, 96, &format!("{}", page + 1));
+                self.ui_tile(144, 96, ROM_WINDOW_TILES, 0xe7 - 0xd0);
+            }
+            let tile = if asking { 0xe9 } else { 0xe8 };
+            self.ui_tile(64, 40 + (at % 4) as i32 * 16, ROM_WINDOW_TILES, tile - 0xd0);
+        }
+        if !asking {
+            self.picker_prompt_window(g);
+        }
+        true
+    }
+    /// The Library's lists (`$12:$6061`): the families' window `$78D0` (five a page, names typed
+    /// from bank `$41` string group 4, cursor `$E8` or, once a family is chosen, `$E9`), the
+    /// window `$7935` with the owned species of the family under the cursor (group 5, nine
+    /// tiles each) and the empty text window below.
+    fn library_lists(&mut self, g: &Game) {
+        use crate::story::{PICKER, PICKER_ARG, PICKER_CURSOR, picker};
+        let species_mode = g.story.get(PICKER) == picker::FAMILY_SPECIES;
+        let cursor = usize::from(g.story.get(PICKER_CURSOR));
+        let family = if species_mode {
+            usize::from(g.story.get(PICKER_ARG))
+        } else {
+            cursor
+        };
+        let slots = g.library_slots(family as u8);
+        self.fill(0, 0, 160, 144, self.ui_color(1));
+        self.rom_window(0x12, 0x78d0, LetterSheet::Field);
+        self.rom_window(0x12, 0x7935, LetterSheet::Field);
+        self.rom_window(0, 0x2e07, LetterSheet::Field);
+        let family_page = family / 5;
+        for row in 0..5 {
+            let id = family_page * 5 + row;
+            let y = 8 + row as i32 * 16;
+            // String group 4 types the family's icon, font tile `$10` + family (one tile).
+            if id < 10 {
+                self.ui_tile(16, y, ROM_TEXT_FONT, 0x10 + id);
+            }
+        }
+        let species_page = if species_mode { cursor / 5 } else { 0 };
+        let slot_page = if species_mode { species_page } else { 0 };
+        for (row, slot) in slots.iter().skip(slot_page * 5).take(5).enumerate() {
+            if let Some(id) = *slot {
+                self.ui_text(80, 8 + row as i32 * 16, truncate(species(id).name, 9));
+            }
+        }
+        // `$43C0`: more than one page shows the page digit and `$E7` in the bottom border.
+        self.fill(40, 80, 16, 8, self.ui_color(1));
+        self.window_digits(40, 80, &format!("{}", family_page + 1));
+        self.ui_tile(48, 80, ROM_WINDOW_TILES, 0xe7 - 0xd0);
+        if species_mode && slots.len() > 5 {
+            self.fill(136, 80, 16, 8, self.ui_color(1));
+            self.window_digits(136, 80, &format!("{}", species_page + 1));
+            self.ui_tile(144, 80, ROM_WINDOW_TILES, 0xe7 - 0xd0);
+        }
+        let (x, y, tile) = if species_mode {
+            // The family's own cursor dims to `$E9`.
+            self.ui_tile(
+                8,
+                8 + (family % 5) as i32 * 16,
+                ROM_WINDOW_TILES,
+                0xe9 - 0xd0,
+            );
+            (72, 8 + (cursor % 5) as i32 * 16, 0xe8)
+        } else {
+            (8, 8 + (cursor % 5) as i32 * 16, 0xe8)
+        };
+        self.ui_tile(x, y, ROM_WINDOW_TILES, tile - 0xd0);
     }
     fn storage(&mut self, g: &Game) {
         self.menu_background(&format!("FARM {}/20", g.party.len() + g.reserve.len()));
@@ -2410,7 +2763,12 @@ impl Canvas<'_> {
         };
         if matches!(
             shown,
-            phase::MENU | phase::PICK_FIRST | phase::PICK_SECOND | phase::PICK_EGG | phase::RECORD
+            phase::MENU
+                | phase::PICK_FIRST
+                | phase::PICK_SECOND
+                | phase::PICK_EGG
+                | phase::HATCH_OFFER
+                | phase::RECORD
         ) {
             self.shrine(g);
             return;
@@ -2523,10 +2881,24 @@ impl Canvas<'_> {
                 self.ui_tile(8, 8 + g.breed_cursor as i32 * 16, ROM_WINDOW_TILES, 0x18);
             }
         } else {
-            let item = usize::from(shown == phase::PICK_EGG);
-            self.ui_tile(8, 8 + item as i32 * 16, ROM_WINDOW_TILES, 0x19);
-            if shown == phase::PICK_EGG {
+            let hatching = matches!(shown, phase::PICK_EGG | phase::HATCH_OFFER);
+            self.ui_tile(
+                8,
+                8 + usize::from(hatching) as i32 * 16,
+                ROM_WINDOW_TILES,
+                0x19,
+            );
+            if hatching {
                 self.hatch_list(g);
+                if let Some((i, at)) = g.breed_confirm {
+                    if g.breed_info {
+                        self.hatch_info(g, i);
+                        return;
+                    }
+                    // `$0A:$79BE` (column 12, row 0): INFO and OK, cursor `$E8` in column 13.
+                    self.rom_window(0xa, 0x79be, LetterSheet::Farm);
+                    self.ui_tile(104, 8 + at as i32 * 16, ROM_WINDOW_TILES, 0x18);
+                }
                 return self.shrine_text(g);
             }
             self.window(0, 16, 7, 11);
@@ -2733,6 +3105,13 @@ impl Canvas<'_> {
             }
         }
     }
+    fn hatch_info(&mut self, g: &Game, i: usize) {
+        if let Some(m) = g.roster_get(i) {
+            self.fill(0, 0, 160, 144, PAPER);
+            self.window(56, 0, 13, 5);
+            self.ui_text(64, 8, if m.egg { "EGG" } else { "" });
+        }
+    }
     /// HATCH's egg list (`$0A:$7757`, 12×9 at column 7, row 4): four rows of nine name tiles
     /// from column 9 and a marker tile in column 18, the cursor in column 8.
     fn hatch_list(&mut self, g: &Game) {
@@ -2744,7 +3123,7 @@ impl Canvas<'_> {
         for (row, &i) in choices.iter().enumerate().skip(first).take(4) {
             let y = 40 + (row - first) as i32 * 16;
             if let Some(m) = g.roster_get(i) {
-                self.ui_text(72, y, truncate(m.display_name(), 9));
+                self.ui_text(72, y, truncate(species(m.species).name, 9));
             }
             if row == g.breed_cursor {
                 self.ui_tile(64, y, ROM_WINDOW_TILES, 0x18);

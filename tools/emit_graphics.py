@@ -95,13 +95,21 @@ def emit(rom, destination):
     colors=palette(rom,word(rom,0x17,0x51F5+13*2),16)
     out.append('pub static ROM_MAZE_COLORS: [[u8;3];16] = ['+','.join('['+','.join(map(str,c))+']' for c in colors)+'];')
     out.append('pub static ROM_TEXT_FONT: &[u8] = '+asset('text-font.2bpp',rom[0x4f*0x4000+16:0x4f*0x4000+16+4096])+';')
+    # `$09:$5FE4`: the Travelers' Gates list shows each gate's name as nine tiles (bank `$56`, resources `$0F`-`$1E`).
+    out.append('pub static ROM_GATE_NAME_TILES: &[u8] = '+asset('gate-names.2bpp',b''.join(bytes(decode_stream(rom,0x56,0x0f+g)) for g in range(16)))+';')
     out.append('pub static ROM_WINDOW_TILES: &[u8] = '+asset('window-tiles.2bpp',decode_stream(rom,0x2e,0))+';')
     # Screen letter sheets: $07 menus load $2E:$0D at $9000 (tiles $00+),
     # the bank $09 shop $2E:$0E at $8800 (tiles $80+, letters from $A4).
     out.append('pub static ROM_FIELD_MENU_LETTERS: &[u8] = '+asset('field-menu-letters.2bpp',decode_stream(rom,0x2e,0x0d))+';')
+    # The Vault ($09:$4EF9) loads $2E:$0F at $8800.
+    out.append('pub static ROM_VAULT_LETTERS: &[u8] = '+asset('vault-letters.2bpp',decode_stream(rom,0x2e,0x0f))+';')
+    # The egg service ($0A:$6095) loads $2E:$13 at $8800.
+    out.append('pub static ROM_EGG_LETTERS: &[u8] = '+asset('egg-letters.2bpp',decode_stream(rom,0x2e,0x13))+';')
     out.append('pub static ROM_SHOP_LETTERS: &[u8] = '+asset('shop-letters.2bpp',decode_stream(rom,0x2e,0x0e))+';')
     # The farm menu ($12:$442D) loads $2E:$10 at $8800; its letters A C D F H I
     # K L R T U W O N, the monster and egg icons and X sit at $90-$A2.
+    # The Library ($12:$6061) loads $2E:$14 at $9000: its frame and rules, tiles $01-$13.
+    out.append('pub static ROM_LIBRARY_FRAME_TILES: &[u8] = '+asset('library-frame.2bpp',decode_stream(rom,0x2e,0x14))+';')
     out.append('pub static ROM_FARM_LETTERS: &[u8] = '+asset('farm-letters.2bpp',decode_stream(rom,0x2e,0x10))+';')
     # $40C9 window streams: a tilemap offset, then tiles with $D8 ending each
     # row and $D9 the window.
@@ -119,7 +127,7 @@ def emit(rom, destination):
                          (9,0x6EFA),(9,0x6F1F),(9,0x6F3C),(9,0x6F7D),(9,0x7033),(9,0x7044),
                          (0x12,0x710C),(0x12,0x71AA),(0x12,0x71F4),(0x12,0x759A),(0x12,0x7B42),
                          (0x12,0x7B6C),(0x12,0x6F54),(0x12,0x7768),(0x12,0x77CD),(0x12,0x78AB),
-                         (9,0x7CA5),(9,0x7DC9),(9,0x6EB0),(0xA,0x7463),(0xA,0x7757),(0xA,0x70C5),(0,0x2E07)]:
+                         (9,0x7CA5),(9,0x7DC9),(9,0x6EB0),(9,0x6CDE),(0x12,0x78D0),(0x12,0x7935),(0x12,0x724E),(9,0x7838),(9,0x7153),(9,0x71CA),(9,0x71E7),(0xA,0x7463),(0xA,0x77D7),(0xA,0x6F86),(0xA,0x781F),(0xA,0x79ED),(0xA,0x7757),(0xA,0x70C5),(0,0x2E07)]:
         at=bank*0x4000+address-0x4000 if bank else address
         target=rom[at]|rom[at+1]<<8;at+=2;rows=[[]]
         while rom[at]!=0xd9:

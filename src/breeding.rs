@@ -456,14 +456,7 @@ impl Game {
         use phase::*;
         matches!(
             self.breed_phase,
-            RECORD
-                | EGG_OFFER
-                | TAKE_ALONG
-                | HATCH_OFFER
-                | NPC_OFFER
-                | NPC_SURE
-                | NPC_START
-                | NPC_RECORD
+            RECORD | EGG_OFFER | TAKE_ALONG | NPC_OFFER | NPC_SURE | NPC_START | NPC_RECORD
         )
     }
     /// Opens the shrine menu ("What can I do for you?", `$6F0`).
@@ -584,7 +577,9 @@ impl Game {
     }
     /// A message that returns to `next` once read.
     fn breed_notice(&mut self, next: usize, text: usize, subjects: &[&str]) {
+        let cursor = self.breed_cursor;
         self.breed_say(phase::NOTICE, text, subjects);
+        self.breed_cursor = cursor;
         self.breed_next = next;
     }
     fn breed_menu_again(&mut self) {
@@ -632,12 +627,30 @@ impl Game {
                 self.breed_confirm = Some((i, at ^ 1));
             } else if cancel {
                 self.breed_confirm = None;
+                // B says the list's text again and goes back to it with the cursor on the same
+                // row (`$0A:$5018`, `$5BAD`).
+                let cursor = self.breed_cursor;
+                match self.breed_phase {
+                    NPC_PICK => self.npc_say(NPC_PICK, 2),
+                    HATCH_OFFER => self.breed_say(PICK_EGG, 0x702, &[]),
+                    PICK_FIRST => self.breed_pick(PICK_FIRST),
+                    PICK_SECOND => self.breed_pick(PICK_SECOND),
+                    _ => {}
+                }
+                if matches!(
+                    self.breed_phase,
+                    PICK_EGG | PICK_FIRST | PICK_SECOND | NPC_PICK
+                ) {
+                    self.breed_cursor = cursor;
+                }
             } else if confirm && at == 0 {
                 self.breed_info = true;
             } else if confirm {
                 self.breed_confirm = None;
                 if self.breed_phase == phase::NPC_PICK {
                     self.npc_choose(i);
+                } else if self.breed_phase == phase::HATCH_OFFER {
+                    self.pay_and_hatch();
                 } else {
                     self.choose_parent(i);
                 }
@@ -682,7 +695,9 @@ impl Game {
                 self.npc_breeding_key(confirm, cancel, yes, no, &choices)
             }
             NOTICE if (confirm || cancel) && self.breed_next == NPC_PICK => {
-                self.npc_say(NPC_PICK, 2)
+                let cursor = self.breed_cursor;
+                self.npc_say(NPC_PICK, 2);
+                self.breed_cursor = cursor;
             }
             LAID if confirm || cancel => self.warp_to_altar(0),
             BORN if confirm || cancel => self.warp_to_altar(2),
@@ -697,7 +712,12 @@ impl Game {
             NOTICE if confirm || cancel => {
                 let next = self.breed_next;
                 match next {
-                    PICK_FIRST | PICK_SECOND => self.breed_pick(next),
+                    PICK_FIRST | PICK_SECOND => {
+                        // A refusal leaves the cursor on the refused row (`$0A:$50A0`).
+                        let cursor = self.breed_cursor;
+                        self.breed_pick(next);
+                        self.breed_cursor = cursor;
+                    }
                     _ => self.breed_menu_again(),
                 }
             }
@@ -723,7 +743,9 @@ impl Game {
             PICK_FIRST | PICK_SECOND if confirm => {
                 if let Some(&i) = choices.get(self.breed_cursor) {
                     // `$0A:$4FB4`: "That one? Are you sure?" (`$6F5`) under INFO/OK.
+                    let cursor = self.breed_cursor;
                     self.breed_say(self.breed_phase, 0x6f5, &[]);
+                    self.breed_cursor = cursor;
                     self.breed_confirm = Some((i, 0));
                 }
             }
@@ -732,7 +754,11 @@ impl Game {
                     self.breed_egg = Some(i - self.party.len());
                     let plus = self.roster_get(i).map_or(0, |m| m.plus);
                     let fee = hatch_fee(plus).to_string();
+                    // `$0A:$5B46`: "Costs {fee}G to hatch it. Okay?" under INFO/OK (`$79BE`).
+                    let cursor = self.breed_cursor;
                     self.breed_say(HATCH_OFFER, 0x704, &[&fee]);
+                    self.breed_cursor = cursor;
+                    self.breed_confirm = Some((i, 0));
                 }
             }
             SEND_WHICH if confirm => {
@@ -750,10 +776,9 @@ impl Game {
             }
             RECORD if yes => self.lay_egg(),
             RECORD if no => self.breed_menu_again(),
-            EGG_OFFER | HATCH_OFFER if yes => self.pay_and_hatch(),
+            EGG_OFFER if yes => self.pay_and_hatch(),
             // "Then I'll send the egg to the farm!"
             EGG_OFFER if no => self.breed_notice(MENU, 0x701, &[]),
-            HATCH_OFFER if no => self.breed_menu_again(),
             TAKE_ALONG if yes => {
                 let Some(egg) = self.breed_egg else {
                     return self.breed_menu_again();
@@ -1033,6 +1058,11 @@ impl Game {
             .map_or("", |m| species(m.species).name);
         self.breed_say(phase, self.breed_base + index, &[name]);
     }
+    /// The offer's text and YES/NO again (`$0A:$4BA2`, text 1).
+    fn npc_offer_again(&mut self) {
+        self.breed_parent_a = None;
+        self.npc_say(phase::NPC_OFFER, 1);
+    }
     /// Back to the field; the script continues after the menu op.
     fn npc_close(&mut self) {
         self.breed_partner = None;
@@ -1075,20 +1105,24 @@ impl Game {
         use phase::*;
         match self.breed_phase {
             NPC_OFFER if yes => self.npc_say(NPC_PICK, 2),
-            NPC_OFFER | NPC_START if no => self.npc_close(),
-            NPC_PICK if cancel => self.npc_close(),
+            NPC_OFFER if no => self.npc_close(),
+            // B or NO at the list, "start?" and the journal question says the offer again
+            // (`$0A:$47E0`, `$495B`, `$49E1`: text 1, `C905` = 1); only the offer itself leaves.
+            NPC_PICK if cancel => self.npc_offer_again(),
+            NPC_START | NPC_RECORD if no => self.npc_offer_again(),
             // `$0A:$482B`: text 5 under the shrine lists' INFO/OK window (`$7463`), whose OK
             // runs the checks and goes on to text 6.
             NPC_PICK if confirm => {
                 if let Some(&i) = choices.get(self.breed_cursor) {
+                    let cursor = self.breed_cursor;
                     self.npc_say(NPC_PICK, 5);
+                    self.breed_cursor = cursor;
                     self.breed_confirm = Some((i, 0));
                 }
             }
             NPC_START if yes => self.npc_say(NPC_RECORD, 7),
-            // The journal answer only decides whether the result is
-            // recorded; the ceremony goes ahead either way.
-            NPC_RECORD if yes || no => {
+            // The journal answer is not recorded; YES goes on to the ceremony (`$0A:$4A10`).
+            NPC_RECORD if yes => {
                 self.lay_npc_egg();
                 let pages = rom_line(self.breed_base + 8, &[]);
                 self.breed_phase = NPC_DONE;

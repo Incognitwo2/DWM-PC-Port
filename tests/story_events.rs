@@ -381,6 +381,7 @@ fn drive(g: &mut Game, bank: usize, pc: u16, keys: &[i32]) -> Vec<usize> {
         } else if g.story.get(dwm_port::story::PICKER) != 0
             || g.library_page().is_some()
             || g.gate_list_page().is_some()
+            || g.story.get(dwm_port::story::EGG_INFO) != 0
         {
             if let Some(id) = g.library_page() {
                 texts.push(LIBRARY + id);
@@ -413,11 +414,10 @@ fn the_vault_stores_and_returns_items_and_gold() {
     const B: i32 = 27;
     const DOWN: i32 = 115;
     const UP: i32 = 119;
-    const LEFT: i32 = 97;
     let keys = [
         A, A, A, UP, A, // STORE, ITEMS, Herb, 2 of them
         B, B, // leave the list, then the ITEMS/GOLD window
-        A, DOWN, A, LEFT, LEFT, UP, UP, UP, A, // STORE, GOLD, 300
+        A, DOWN, A, UP, UP, UP, A, // STORE, GOLD, 300 (the cursor starts at the hundreds)
         DOWN, A, A, A, A, // TAKE OUT, ITEMS, Herb, 1
         B, B, DOWN, DOWN, A, // back out and QUIT
     ];
@@ -450,7 +450,7 @@ fn the_egg_service_evaluates_and_blesses_an_egg() {
     g.set_gold(300);
     const A: i32 = 13;
     const DOWN: i32 = 115;
-    let keys = [A, A, DOWN, A, A, DOWN, DOWN, A];
+    let keys = [A, A, A, DOWN, A, A, DOWN, DOWN, A]; // the third closes the egg's INFO page
     let texts = drive(&mut g, 0x0d, 0x6250, &keys);
     // Evaluation: 20 G, the report, then the gender ("A boy?!") and $765.
     for id in [0x755, 0x756, 0x763, 0x765] {
@@ -540,7 +540,11 @@ fn the_gate_list_shows_open_gates_and_cleared_bosses_over_two_pages() {
     }
     // Villager's boss is shown once its flag (`$607E` entry 1) is set.
     g.story.set_flag(0x11, true);
-    let gates = g.gate_list();
+    let gates: Vec<_> = g
+        .gate_list()
+        .into_iter()
+        .map(|(i, boss)| (dwm_port::story::GATE_LIST_NAMES[i], boss))
+        .collect();
     assert_eq!(gates.len(), 11);
     assert_eq!(gates[0].0, "BEGINNING");
     assert_eq!(gates[1], ("VILLAGER", Some(28)));
@@ -871,14 +875,12 @@ fn shrine_eggs_can_wait_and_hatch_later_into_a_full_party() {
     g.party.push(filler);
     let fee = breeding::hatch_fee(g.reserve[0].plus);
     shrine_pick(&mut g, 1); // HATCH EGG
-    shrine_pick(&mut g, 0); // the only egg
-    shrine_pick(&mut g, 0);
+    shrine_pick(&mut g, 0); // the only egg, then INFO/OK: OK pays
     assert!(g.breed_pages.join(" ").says("enough money"));
     g.breeding_key(true, false, 0);
     g.set_gold(fee);
     shrine_pick(&mut g, 1);
-    shrine_pick(&mut g, 0); // the only egg
-    shrine_pick(&mut g, 0);
+    shrine_pick(&mut g, 0); // the only egg, then INFO/OK: OK pays
     assert_eq!(g.breed_phase, breeding::phase::BORN);
     assert_eq!(g.gold(), 0);
     g.breeding_key(true, false, 0);

@@ -2,12 +2,15 @@ mod common;
 use common::*;
 use dwm_port::{game::*, input::*};
 
+/// Types the shop's prompt out: it stays up while the lists take keys (`$09:$45F3`).
 fn close_text(g: &mut Game) {
     for _ in 0..100 {
-        if g.story.pages.is_empty() {
+        if g.story.pages.is_empty() || g.story.dialogue_ready() {
             return;
         }
-        g.handle_key(13);
+        open_text_window(g);
+        g.story.set(0xf502, 200);
+        g.tick_text_window();
     }
     panic!("text stalled");
 }
@@ -54,19 +57,22 @@ fn quantities_are_entered_digit_by_digit_up_to_the_limit() {
     g.handle_key(DOWN);
     assert_eq!(g.shop_quantity(), 9);
     g.handle_key(UP);
-    assert_eq!(g.shop_quantity(), 0, "9 + 1 wraps the digit");
-    // Tens: 0 → 10 → 20, then 30 is capped at 20.
+    assert_eq!(
+        g.shop_quantity(),
+        1,
+        "9 + 1 wraps to a zero total, which `$43AA` makes 1"
+    );
+    // Tens: 1 → 11 → 21, capped at 20.
     g.handle_key(LEFT);
     assert_eq!(g.shop_digit(), 0);
     g.handle_key(UP);
-    assert_eq!(g.shop_quantity(), 10);
-    g.handle_key(UP);
+    assert_eq!(g.shop_quantity(), 11);
     g.handle_key(UP);
     assert_eq!(g.shop_quantity(), 20);
-    // A zero total cannot be confirmed.
+    // Rolling the tens down to a zero total gives 1 again, and 1 can be confirmed.
     g.handle_key(DOWN);
     g.handle_key(DOWN);
-    assert_eq!(g.shop_quantity(), 0);
+    assert_eq!(g.shop_quantity(), 1);
     g.handle_key(13);
-    assert_eq!(g.shop_phase(), 2);
+    assert_eq!(g.shop_phase(), 3);
 }

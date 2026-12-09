@@ -130,6 +130,7 @@ impl Game {
                     || self.story.get(crate::story::PICKER) != 0
                     || self.library_page().is_some()
                     || self.gate_list_page().is_some()
+                    || self.story.get(crate::story::EGG_INFO) != 0
                     || self.farm.is_some()
                 {
                     self.shut_text_window();
