@@ -482,6 +482,14 @@ def namer(count, presses=()):
     return settled(b, 0x12, 0x6842)
 
 
+def vault_quantity(count, presses=()):
+    """The Vault as `vault`, without the typewriter: the quantity question's never finishes in
+    the harness, so with it the ROM never reaches the quantity box (state 7)."""
+    global TEXT
+    TEXT = False
+    return vault(count, presses)
+
+
 def vaultgold(stored, presses=()):
     """The Vault's gold amount (`$09:$5439`): the typewriter is skipped (its question never
     finishes in this harness), PRESSES move the digit/place."""
@@ -546,7 +554,7 @@ def eggint(gold, presses=()):
     return screen(b)
 
 
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'libpic1': (library_shade(1), 1), 'libpic3': (library_shade(3), 1), 'libtext': (library_text, 2), 'vault': (vault, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1), 'eggint': (eggint, 1)}
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'libpic1': (library_shade(1), 1), 'libpic3': (library_shade(3), 1), 'libtext': (library_text, 2), 'vault': (vault, 1), 'vaultqty': (vault_quantity, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1), 'eggint': (eggint, 1)}
 
 
 def quantity_editor():

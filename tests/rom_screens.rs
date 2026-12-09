@@ -1302,18 +1302,22 @@ fn vault_screens(platform: &mut Platform) {
     };
     let bag = [1usize, 2, 2, 3, 4, 5, 6, 7];
     // (ROM presses, port state, picker kind, cursor, quantity)
-    let cases: [(&[usize], u8, u8, u8, u32); 7] = [
+    let cases: [(&[usize], u8, u8, u8, u32); 8] = [
         (&[], 2, picker::CHOICES, 0, 0),
         (&[7], 2, picker::CHOICES, 1, 0),
         (&[0, 0], 4, picker::CHOICES, 0, 0),
         (&[0, 0, 0, 0, 0, 0], 6, picker::BAG_ITEMS, 0, 0),
         (&[0, 0, 0, 0, 0, 0, 7], 6, picker::BAG_ITEMS, 1, 0),
         (&[0, 0, 0, 0, 0, 0, 4], 6, picker::BAG_ITEMS, 4, 0),
-        (&[0, 0, 0, 0, 0, 0, 0, 8, 8], 7, picker::NUMBER, 0, 1),
+        // The quantity box: the place's digit is `$E6` in one blink phase (the 3-wait run) and
+        // the digit in the other (the 4-wait run); the harness holds none of the item (`0`).
+        (&[0, 0, 0, 0, 0, 0, 0, 8, 8, 8], 7, picker::NUMBER, 0, 1),
+        (&[0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8], 7, picker::NUMBER, 0, 1),
     ];
     let mut failures = Vec::new();
     for (presses, state, kind, cursor, quantity) in cases {
-        let mut args = vec!["vault".to_string(), bag.len().to_string()];
+        let scenario = if state == 7 { "vaultqty" } else { "vault" };
+        let mut args = vec![scenario.to_string(), bag.len().to_string()];
         args.extend(bag.iter().map(|b| b.to_string()));
         args.extend(presses.iter().map(|b| b.to_string()));
         let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
@@ -1329,10 +1333,14 @@ fn vault_screens(platform: &mut Platform) {
         g.story.set(PICKER_CURSOR, cursor);
         if state == 7 {
             g.story.set(VAULT_ITEM, 1);
-            g.story.set(PICKER_MAX_BYTE, 1);
+            g.story.set(PICKER_MAX_BYTE, 0);
             g.story.set(PICKER_VALUE_BYTE, quantity as u8);
         }
-        g.story.frame |= 16;
+        if presses.len() == 11 {
+            g.story.frame &= !16;
+        } else {
+            g.story.frame |= 16;
+        }
         render::draw(&mut g, platform);
         let diffs = compare(&rom, platform, 0..13, &[0x80..=0x9f, 0xa0..=0xaf]);
         if !diffs.is_empty() {
