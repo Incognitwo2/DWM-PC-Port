@@ -30,6 +30,24 @@ For a targeted Python oracle run, build its debug probe first with
 `cargo build --offline --bin breeding_probe`, then run
 `python3 -m unittest tests/test_<name>.py`.
 
+## Installer (builds from your own ROM)
+
+The [releases](https://github.com/Incognitwo2/DWM-PC-Port/releases) carry one installer per
+platform (`dwm-port-installer-windows.exe`, `-linux`, `-macos`). They contain no game data:
+choose your own `Dragon_Warrior_Monsters.gbc` (the USA image, MD5
+`1ca6579359f21d8e27b446f865bf6b83`) and the installer checks it, builds the game on your
+computer and installs it with a launcher (`play.sh` / `Play.bat`). The build needs, on the
+computer that runs it:
+
+- Rust 1.88 or later (https://rustup.rs) and Python 3.10 or later;
+- the SDL2, FreeType and `game-music-emu` development files (Linux: your package manager; macOS:
+  `brew install sdl2 freetype game-music-emu`; Windows: their import libraries for your Rust
+  toolchain, which the installer does not fetch yet).
+
+The installer is the Python script `installer/dwm_installer.py`; without a window system it
+takes `--rom PATH [--dest DIR]`. Building takes a few minutes. Only the Linux build has been
+tried; the Windows and macOS installers are untested.
+
 ## Building on macOS and Windows
 
 The ROM is only read at build time: its tables are embedded in the
