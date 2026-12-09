@@ -6,6 +6,8 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+    branches: [combat-wards]
+    paths: [installer/**, .github/workflows/installer.yml, build.rs]
 
 jobs:
   installer:
