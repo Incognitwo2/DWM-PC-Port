@@ -71,13 +71,17 @@ def frame(b, bank, entry, press=0):
         b.call(0, 0x0618, budget=30_000_000)
 
 
+A_TWO_FRAMES = False
+
+
 def run_menu(b, menu, bank, entry, presses=(), frames=40):
     m = b.g.mem
     m[0xC8EF], m[0xC905] = menu, 0
     for _ in range(frames):
         frame(b, bank, entry)
     for bit in presses:
-        frame(b, bank, entry, BUTTONS[bit])
+        for _ in range(2 if bit == 0 and A_TWO_FRAMES else 1):
+            frame(b, bank, entry, BUTTONS[bit])
         for _ in range(GAP):
             frame(b, bank, entry)
 
@@ -188,6 +192,13 @@ def shrine(menu, gold, count, presses=(), eggs=0):
         m[0xCAC1 + 0x95 * i + 0x63] = 1
     run_menu(b, menu, 0x0A, 0x4BC3, presses)
     return settled(b, 0x0A, 0x4BC3)
+
+
+def hatchinfo(gold, count, eggs, presses=()):
+    """`hatch` with the presses the later states need: A lasts two frames, the lists stay."""
+    global HOLD_SCENE, A_TWO_FRAMES
+    HOLD_SCENE = A_TWO_FRAMES = True
+    return hatch(gold, count, eggs, presses)
 
 
 def eggsvc(gold, count, eggs, presses=()):
@@ -558,7 +569,7 @@ def eggint(gold, presses=()):
     return screen(b)
 
 
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'libpic1': (library_shade(1), 1), 'libpic3': (library_shade(3), 1), 'libtext': (library_text, 2), 'vault': (vault, 1), 'vaultqty': (vault_quantity, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1), 'eggint': (eggint, 1)}
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'hatchinfo': (hatchinfo, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'libpic1': (library_shade(1), 1), 'libpic3': (library_shade(3), 1), 'libtext': (library_text, 2), 'vault': (vault, 1), 'vaultqty': (vault_quantity, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1), 'eggint': (eggint, 1)}
 
 
 def quantity_editor():

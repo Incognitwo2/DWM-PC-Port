@@ -3126,7 +3126,13 @@ impl Canvas<'_> {
                 self.ui_text(72, y, truncate(species(m.species).name, 9));
             }
             if row == g.breed_cursor {
-                self.ui_tile(64, y, ROM_WINDOW_TILES, 0x18);
+                // INFO/OK holds the blinking cursor `$E8`; the list keeps the still `$E9`.
+                let tile = if g.breed_confirm.is_some() {
+                    0x19
+                } else {
+                    0x18
+                };
+                self.ui_tile(64, y, ROM_WINDOW_TILES, tile);
             }
         }
         // More than one page: the page digit and `$E7` replace two border tiles.

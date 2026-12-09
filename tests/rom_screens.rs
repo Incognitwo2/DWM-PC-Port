@@ -463,6 +463,9 @@ fn hatch_menu(platform: &mut Platform) {
         (1, vec![7, 0]),
         (5, vec![7, 0]),
         (5, vec![7, 0, 7, 7, 7, 7]),
+        // A on an egg: the fee's INFO/OK window (`$79BE`).
+        (2, vec![7, 0, 0]),
+        (5, vec![7, 0, 7, 0]),
     ] {
         let count = 2 + eggs;
         let mut args = vec![
