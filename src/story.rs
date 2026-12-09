@@ -2091,6 +2091,13 @@ impl Game {
                 self.story.set(PICKER_CURSOR, (cursor + count - 1) % count)
             }
             1073741905 | 115 if count > 0 => self.story.set(PICKER_CURSOR, (cursor + 1) % count),
+            // `$12:$638F`: A on a blank species slot (`$E0`) does nothing.
+            13 | 32 | 122
+                if self.story.get(PICKER) == picker::FAMILY_SPECIES
+                    && !self
+                        .library_slots(self.story.get(PICKER_ARG))
+                        .get(usize::from(cursor))
+                        .is_some_and(|s| s.is_some()) => {}
             13 | 32 | 122 if count > 0 => {
                 // `$59`: the confirm sound.
                 self.play_sound(0x59);
@@ -2136,13 +2143,21 @@ impl Game {
         let say = |g: &mut Self, n: u16| g.story_say(usize::from(base + n));
         let result = self.story.get(PICKER_RESULT);
         let state = match self.story.get(MENU_STATE) {
-            0 | FAMILY => {
+            state @ (0 | FAMILY) => {
                 self.open_picker(picker::FAMILIES, self.story.last_text as u16);
+                // The cursor stays on the family last chosen (`$12:$6061` keeps `C8DA`).
+                let family = if state == 0 {
+                    0
+                } else {
+                    self.story.get(PICKER_ARG)
+                };
+                self.story.set(PICKER_CURSOR, family);
                 FAMILY_PICK
             }
             FAMILY_PICK if result == 0xff => CLOSE,
             FAMILY_PICK => {
                 if self.library_species(result).is_empty() {
+                    self.story.set(PICKER_ARG, result);
                     say(self, 4);
                     EMPTY
                 } else {

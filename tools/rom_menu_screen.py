@@ -946,8 +946,100 @@ def npc_deal_lines():
                f"{','.join(map(str, presses))} => {left}|{' '.join(f'{t:X}' for t in TEXTS)}")
 
 
+def _library_cases():
+    """(species owned, presses): scripted walks through the families, species and pages, then
+    seeded random ones."""
+    import random
+    rng = random.Random(7)
+    owned_sets = [
+        [1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23, 24, 25],
+        [1, 2, 21],
+        [20, 21, 22, 110, 111, 112],
+        [],
+    ]
+    cases = [
+        (owned_sets[0], [A, DOWN, A, RIGHT, LEFT, A, B, B]),
+        (owned_sets[0], [DOWN, DOWN, A, A, B]),
+        (owned_sets[0], [RIGHT, A, B, DOWN, A]),
+        (owned_sets[1], [A, A, A, B, B, B]),
+        (owned_sets[3], [A, A, B]),
+    ]
+    for owned in owned_sets[:3]:
+        for _ in range(7):
+            cases.append((owned, [rng.choice([A, A, B, UP, DOWN, DOWN, LEFT, RIGHT]) for _ in range(10)]))
+    return cases
+
+
+LIBRARY_DEALS = _library_cases()
+
+
+def library_flow_lines():
+    """`owned|presses => step;step...` with each step `mode family species page texts`."""
+    global TEXT, HOLD_SCENE
+    TEXT = True
+    HOLD_SCENE = True
+    for owned, presses in LIBRARY_DEALS:
+        TEXTS.clear()
+        b = boot()
+        m = b.g.mem
+        for i in range(0xCA94, 0xCA94 + 30):
+            m[i] = 0
+        for species in owned:
+            m[0xCA94 + (species >> 3)] |= 0x80 >> (species & 7)
+        m[0xC8F0], m[0xC8F1] = 0x40, 0x07
+        log_texts(b)
+        try:
+            run_menu(b, 8, 0x12, 0x6061, (), frames=80)
+            steps = []
+            left = [False]
+
+            def tick(press=0):
+                frame(b, 0x12, 0x6061, press)
+                if m[0xC905] == 4:
+                    left[0] = True  # the menu's exit state; the harness would restart it
+
+            def snapshot():
+                return (m[0xC905], m[0xC906], bytes(m[0xC8DA:0xC8EA]), m[0xCAC0], len(TEXTS))
+
+            for bit in presses:
+                seen = len(TEXTS)
+                before = snapshot()
+                # The first press after a list opens is sometimes dropped by the harness: a
+                # player would press again, so a press that changed nothing is repeated.
+                for attempt in range(3):
+                    for _ in range(2 if bit in (0, 1) else 1):
+                        tick(BUTTONS[bit])
+                    for _ in range(GAP * (4 if bit == 0 else 1)):
+                        tick()
+                    # A player reads the notice (`$6569`): A until the families are back.
+                    for _ in range(6):
+                        if m[0xC906] != 9 or m[0xC905] != 3:
+                            break
+                        for _ in range(2):
+                            tick(BUTTONS[0])
+                        for _ in range(GAP * 2):
+                            tick()
+                    if snapshot() != before or left[0]:
+                        break
+                mode = {2: 'F', 5: 'S', 7: 'P'}.get(m[0xC906], 'X') if m[0xC905] == 3 else 'E'
+                if left[0]:
+                    mode = 'E'
+                steps.append(f"{mode} {m[0xC8DB] * 5 + (m[0xC8DA] & 0x7F)} "
+                             f"{m[0xC8E3] * 5 + (m[0xC8E2] & 0x7F)} {m[0xCAC0]} "
+                             + ','.join(f'{t:X}' for t in TEXTS[seen:]))
+                if mode == 'E':
+                    break
+        except RuntimeError:
+            continue
+        yield f"{','.join(map(str, owned))}|{','.join(map(str, presses))} => " + ';'.join(steps)
+
+
 def main():
     name, *rest = sys.argv[1:]
+    if name == 'libflow':
+        for line in library_flow_lines():
+            print(line, flush=True)
+        return
     if name == 'npcdeals':
         for line in npc_deal_lines():
             print(line, flush=True)

@@ -316,7 +316,12 @@ fn npc_breeding_lays_an_egg_with_their_monster() {
     let own = g.party[0].clone();
     pick(&mut g, 0);
     answer(&mut g, true); // start the ceremony
-    answer(&mut g, false); // the journal answer does not stop it
+    answer(&mut g, false); // NO at the journal question says the offer again (`$0A:$49E1`)
+    assert_eq!(g.breed_phase, phase::NPC_OFFER);
+    answer(&mut g, true);
+    pick(&mut g, 0);
+    answer(&mut g, true);
+    answer(&mut g, true); // the journal question: YES goes on
     // `$608` here; `$609` waits for event `$44` back on the field.
     assert!(text(&g).says("breeding ceremony"));
     assert!(!text(&g).says("send the egg"));
