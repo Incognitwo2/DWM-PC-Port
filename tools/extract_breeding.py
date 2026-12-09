@@ -74,6 +74,7 @@ def created_names(rom: bytes) -> tuple[list[dict[str, int | str]], list[int]]:
         else:  # jp z,case
             target = word(at + 3)
             at += 5
+        master = None
         if target != 0x4469:
             code = rom[BANK14 + target:BANK14 + target + 24]
             if code[:3] == bytes((0x21, 0x24, 0xCB)):
@@ -83,9 +84,16 @@ def created_names(rom: bytes) -> tuple[list[dict[str, int | str]], list[int]]:
             if at_nick < 0:
                 raise ValueError(f"unexpected creation case at $14:${target:04X}")
             nick = code[at_nick + 4] | code[at_nick + 5] << 8
+            # `ld hl,$CACD; ld de,master`: the master's name (roster +$0C) first.
+            at_master = code.find(bytes((0x21, 0xCD, 0xCA, 0x11)))
+            if at_master >= 0:
+                master = name(code[at_master + 4] | code[at_master + 5] << 8)
         text = name(nick)
         if text:
-            names.append({"eid": 0x100 + value, "nickname": text})
+            entry: dict[str, int | str] = {"eid": 0x100 + value, "nickname": text}
+            if master:
+                entry["master"] = master
+            names.append(entry)
     return names, eggs
 FAMILY_NAMES = ("Slime", "Dragon", "Beast", "Flying", "Plant", "Bug", "Devil", "Zombie", "Material", "Boss")
 

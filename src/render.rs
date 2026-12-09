@@ -2777,6 +2777,10 @@ impl Canvas<'_> {
             self.npc_breeding(g, shown);
             return;
         }
+        if matches!(shown, phase::TAKE_ALONG | phase::SEND_WHICH) {
+            self.take_along(g, shown);
+            return;
+        }
         self.menu_background(match g.breed_phase {
             phase::PICK_EGG | phase::HATCH_OFFER | phase::TAKE_ALONG => "EGG",
             phase::MENU => "SHRINE",
@@ -3097,6 +3101,74 @@ impl Canvas<'_> {
         }
         self.shrine_text(g);
     }
+    /// Menu 11 (`$0A:$6966`): "Take X with you now?" with the YES/NO window `$6F3C` at column
+    /// 14, row 8; with a full party the list window `$75F3` (column 0, row 2: WHO, the rule, four
+    /// names from column 2 of rows 5, 7, 9 and 11 and the cursor in column 1) and the chosen
+    /// monster's window `$76E5` (column 9, row 5: `L`, the level, four name tiles, the gender
+    /// glyph in column 17 and `$E3` in column 18 for a traveller) over INFO/OK `$7463`.
+    fn take_along(&mut self, g: &Game, shown: usize) {
+        use crate::breeding::phase;
+        let mut backdrop = g.clone();
+        backdrop.scene = Scene::Farm;
+        self.map(&backdrop);
+        let list = shown == phase::SEND_WHICH;
+        self.rom_window_at(0xa, 0x70c5, LetterSheet::Farm, Some((14, 8)));
+        let (row, tile) = if list {
+            (0, 0x19)
+        } else {
+            (g.breed_cursor, 0x18)
+        };
+        self.ui_tile(120, 72 + row as i32 * 16, ROM_WINDOW_TILES, tile);
+        if list {
+            let choices = g.breed_choices();
+            let cursor = g.breed_cursor;
+            self.window(0, 16, 7, 11);
+            self.ui_text(16, 24, "WHO");
+            for col in 0..7 {
+                let tile = match col {
+                    0 => 0x1c,
+                    6 => 0x1d,
+                    _ => 0x1b,
+                };
+                self.ui_tile(col * 8, 32, ROM_WINDOW_TILES, tile);
+            }
+            for (row, &i) in choices.iter().enumerate().take(4) {
+                let y = 40 + row as i32 * 16;
+                if let Some(m) = g.roster_get(i) {
+                    self.ui_text(16, y, truncate(m.display_name(), 4));
+                }
+                if row == cursor {
+                    let dim = g.breed_confirm.is_some();
+                    self.ui_tile(8, y, ROM_WINDOW_TILES, if dim { 0x19 } else { 0x18 });
+                }
+            }
+            self.window(72, 40, 11, 3);
+            if let Some((i, m)) = choices
+                .get(cursor)
+                .and_then(|&i| g.roster_get(i).map(|m| (i, m)))
+            {
+                self.ui_tile(80, 48, ROM_WINDOW_TILES, 0x0e);
+                self.window_digits(88, 48, &m.level.to_string());
+                self.ui_text(104, 48, truncate(m.display_name(), 4));
+                self.ui_text(136, 48, if m.female { "♀" } else { "♂" });
+                if i < g.party.len() {
+                    self.ui_tile(144, 48, ROM_WINDOW_TILES, 0xe3 - 0xd0);
+                }
+            }
+            if let Some((i, at)) = g.breed_confirm {
+                if g.breed_info {
+                    if let Some(m) = g.roster_get(i) {
+                        self.fill(0, 0, 160, 144, PAPER);
+                        self.info_page(m);
+                    }
+                    return;
+                }
+                self.rom_window(0xa, 0x7463, LetterSheet::Farm);
+                self.ui_tile(112, 8 + at as i32 * 16, ROM_WINDOW_TILES, 0x18);
+            }
+        }
+        self.shrine_text(g);
+    }
     fn shrine_text(&mut self, g: &Game) {
         self.window(0, 104, 20, 5);
         if let Some(page) = g.breed_pages.get(g.breed_page) {
@@ -3105,11 +3177,43 @@ impl Canvas<'_> {
             }
         }
     }
+    /// The egg's pedigree page (`$07:$6468`, as INFO opens it from the shrine): the hatchling's
+    /// portrait in columns 1-6 of rows 10-15 and two windows at column 7, rows 0-8 and 9-17, one
+    /// for each parent: `DAD:`/`MOM:` and the parent's nickname (four tiles at column 12), its
+    /// species name (nine tiles, group 5) and family at columns 9-17 of rows 3 and 5 (rows 12 and
+    /// 14), then `MASTER:` and the master's name (four tiles at column 15). An unknown parent
+    /// (species `$FF`) leaves the two middle rows empty. The port keeps neither nicknames nor
+    /// master names, so those show as `???`, as an unfilled record does.
     fn hatch_info(&mut self, g: &Game, i: usize) {
-        if let Some(m) = g.roster_get(i) {
-            self.fill(0, 0, 160, 144, PAPER);
-            self.window(56, 0, 13, 5);
-            self.ui_text(64, 8, if m.egg { "EGG" } else { "" });
+        let Some(m) = g.roster_get(i) else { return };
+        self.fill(0, 0, 160, 144, PAPER);
+        self.monster_portrait(8, 80, m.species);
+        for (k, label) in ["DAD:", "MOM:"].into_iter().enumerate() {
+            let y = k as i32 * 72;
+            self.window(56, y, 13, 9);
+            self.menu_text(64, y + 8, LetterSheet::Field, label);
+            let nickname = &m.parent_names[k];
+            if nickname.is_empty() {
+                self.menu_text(96, y + 8, LetterSheet::Field, "???");
+            } else {
+                self.ui_text(96, y + 8, truncate(nickname, 4));
+            }
+            let parent = usize::from(m.parents[k]);
+            if parent < 254 {
+                self.ui_text(72, y + 24, truncate(species(parent).name, 9));
+                let family = crate::breeding::family_matcher(parent) - 0xf0;
+                self.ui_tile(72, y + 40, ROM_TEXT_FONT, 0x10 + family);
+                self.ui_text(80, y + 40, "family");
+            }
+            self.menu_text(64, y + 56, LetterSheet::Field, "MASTER:");
+            // A parent raised by the player has the master `$CA42`, a squeezed "TERRY" of four
+            // tiles; the port's four letters are the nearest.
+            let master = match (parent < 254, m.parent_masters[k].as_str()) {
+                (false, _) => "???".to_string(),
+                (true, "") => g.hero_text("{HERO}").to_uppercase(),
+                (true, name) => name.to_string(),
+            };
+            self.ui_text(120, y + 56, truncate(&master, 4));
         }
     }
     /// HATCH's egg list (`$0A:$7757`, 12×9 at column 7, row 4): four rows of nine name tiles
@@ -3126,7 +3230,13 @@ impl Canvas<'_> {
                 self.ui_text(72, y, truncate(species(m.species).name, 9));
             }
             if row == g.breed_cursor {
-                self.ui_tile(64, y, ROM_WINDOW_TILES, 0x18);
+                // INFO/OK holds the blinking cursor `$E8`; the list keeps the still `$E9`.
+                let tile = if g.breed_confirm.is_some() {
+                    0x19
+                } else {
+                    0x18
+                };
+                self.ui_tile(64, y, ROM_WINDOW_TILES, tile);
             }
         }
         // More than one page: the page digit and `$E7` replace two border tiles.

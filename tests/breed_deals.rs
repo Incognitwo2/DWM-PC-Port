@@ -136,7 +136,9 @@ fn breed_matches_the_cartridge() {
         g.set_gold(500);
         g.open_breeding(Scene::Farm);
         let mut texts: Vec<String> = Vec::new();
-        let mut shown = g.breed_pages.clone();
+        // A text said again is told from one left standing by clearing what is shown after
+        // each look.
+        g.breed_pages.clear();
         for &bit in &presses {
             match bit {
                 0 => g.breeding_key(true, false, 0),
@@ -149,15 +151,17 @@ fn breed_matches_the_cartridge() {
                 g.breeding_key(true, false, 0);
             }
             while g.breed_phase == phase::NOTICE {
-                if g.breed_pages != shown {
+                if !g.breed_pages.is_empty() {
                     texts.extend(g.breed_pages.iter().map(|p| shape(p)));
-                    shown = g.breed_pages.clone();
+                    g.breed_pages.clear();
+                    g.breed_page = 0;
                 }
                 g.breeding_key(true, false, 0);
             }
-            if g.breed_pages != shown {
+            if !g.breed_pages.is_empty() {
                 texts.extend(g.breed_pages.iter().map(|p| shape(p)));
-                shown = g.breed_pages.clone();
+                g.breed_pages.clear();
+                g.breed_page = 0;
             }
         }
         let (texts, want_texts) = (without_preview(texts), without_preview(want_texts));

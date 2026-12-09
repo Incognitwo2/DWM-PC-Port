@@ -825,6 +825,9 @@ fn shrine_breeding_plays_the_altar_scenes_between_its_menus() {
     shrine_pick(&mut g, 0); // yes: the party has room
     assert_eq!(g.party.last().map(|m| m.nickname.as_str()), Some("MOO"));
     assert!(g.reserve.is_empty());
+    // `$0A:$6AB6`: text `$1F` first.
+    assert!(g.breed_pages.join(" ").says("good care of it"));
+    g.breeding_key(true, false, 0);
     shrine_field(&mut g, &mut shown, &mut rooms);
     assert!(shown.ends_with("Anything else? | "), "{shown}");
     assert_eq!(g.scene, Scene::Breeding);
@@ -897,7 +900,8 @@ fn shrine_eggs_can_wait_and_hatch_later_into_a_full_party() {
     assert_eq!(g.breed_phase, breeding::phase::SEND_WHICH);
     let leaving = g.party[0].clone();
     shrine_pick(&mut g, 0);
-    assert_eq!(g.party[0], newborn);
+    // `$0A:$6D00`: the chosen one leaves and the newborn joins at the end of the party.
+    assert_eq!(g.party.last(), Some(&newborn));
     assert!(g.reserve.contains(&leaving));
     g.breeding_key(true, false, 0); // "I sent X to the farm!"
     shown.clear();

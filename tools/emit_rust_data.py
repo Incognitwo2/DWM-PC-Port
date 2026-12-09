@@ -182,7 +182,7 @@ def main():
     out.append(f"pub static BREED_PREVIEW_NAMED: [u8;215] = {literal(docs['breeding']['breed_preview_named'])};")
     out.append(f"pub static CREATED_GENDER: [u8;{len(docs['breeding']['created_gender'])}] = {literal(docs['breeding']['created_gender'])};")
     names=docs['breeding']['created_names']
-    out.append(f"pub static CREATED_NAMES: [(usize,&str);{len(names)}] = [" + ','.join(f"({n['eid']},{literal(n['nickname'])})" for n in names) + "];")
+    out.append(f"pub static CREATED_NAMES: [(usize,&str,&str);{len(names)}] = [" + ','.join(f"({n['eid']},{literal(n['nickname'])},{literal(n.get('master',''))})" for n in names) + "];")
     out.append(f"pub static CREATED_EGGS: [usize;{len(docs['breeding']['created_eggs'])}] = {literal(docs['breeding']['created_eggs'])};")
     gates=docs['gate_generation']['tables']
     out.append(f"pub static MIMIC_ENEMIES: [usize;9] = {literal([r[0] for r in gates['mimic_enemies']['values']])};")

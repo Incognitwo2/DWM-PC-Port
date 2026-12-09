@@ -108,7 +108,9 @@ fn npc_offer_matches_the_cartridge() {
         g.reserve = all[n..].to_vec();
         g.open_npc_breeding(101, 0x6f0);
         let mut texts: Vec<String> = Vec::new();
-        let mut shown = g.breed_pages.clone();
+        // A text said again is told from one left standing by clearing what is shown after
+        // each look.
+        g.breed_pages.clear();
         for &bit in &presses {
             match bit {
                 0 => g.breeding_key(true, false, 0),
@@ -121,15 +123,17 @@ fn npc_offer_matches_the_cartridge() {
                 g.breeding_key(true, false, 0);
             }
             while g.breed_phase == phase::NOTICE {
-                if g.breed_pages != shown {
+                if !g.breed_pages.is_empty() {
                     texts.extend(g.breed_pages.iter().map(|p| shape(p)));
-                    shown = g.breed_pages.clone();
+                    g.breed_pages.clear();
+                    g.breed_page = 0;
                 }
                 g.breeding_key(true, false, 0);
             }
-            if g.breed_pages != shown {
+            if !g.breed_pages.is_empty() {
                 texts.extend(g.breed_pages.iter().map(|p| shape(p)));
-                shown = g.breed_pages.clone();
+                g.breed_pages.clear();
+                g.breed_page = 0;
             }
         }
         let left = g
