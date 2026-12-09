@@ -519,6 +519,120 @@ fn hatch_menu(platform: &mut Platform) {
             }
         }
     }
+    // INFO on an egg: its pedigree page (`$07:$6468`). The typed names (`$4C`-`$6D`, `$8C`-`$9B`)
+    // are in the dialogue font here; the portrait (`$B0`-`$D3`) is compared pixel by pixel.
+    for (eggs, keys, egg) in [
+        (2usize, vec![7u8, 0, 0, 0], 0usize),
+        (2, vec![7, 0, 7, 0, 0], 1),
+        (5, vec![7, 0, 7, 7, 0, 0], 2),
+    ] {
+        let count = 2 + eggs;
+        let mut args = vec![
+            "hatchinfo".to_string(),
+            "3000".into(),
+            count.to_string(),
+            eggs.to_string(),
+        ];
+        args.extend(keys.iter().map(|k| k.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.party = (1..=2).map(PartyMonster::from_enemy).collect();
+        g.reserve = (3..=count)
+            .map(|id| {
+                let mut m = PartyMonster::from_enemy(id);
+                m.egg = true;
+                m
+            })
+            .collect();
+        g.set_gold(3000);
+        g.open_breeding(Scene::Farm);
+        for key in &keys {
+            g.breed_pages.clear();
+            g.breed_page = 0;
+            g.handle_key(match key {
+                7 => dwm_port::input::DOWN,
+                _ => 13,
+            });
+        }
+        assert!(g.breed_info, "the port is not on the page for {keys:?}");
+        render::draw(&mut g, platform);
+        let diffs = compare(
+            &rom,
+            platform,
+            0..18,
+            &[0x4c..=0x6d, 0x8c..=0x9b, 0xb0..=0xd3],
+        );
+        if !diffs.is_empty() {
+            failures.push(format!("hatch info egg {egg}: {diffs:?}"));
+        }
+        let species = g.reserve[egg].species;
+        let colors = dwm_port::data::PORTRAIT_SPECIES
+            .iter()
+            .position(|&s| s == species)
+            .map(|i| dwm_port::data::MONSTER_PORTRAIT_COLORS[i]);
+        match colors {
+            None => failures.push(format!("hatch info egg {egg}: no portrait for {species}")),
+            Some(colors) => {
+                let pixels = platform.pixels().unwrap();
+                let wrong = (80..128)
+                    .flat_map(|y| (8..56).map(move |x| (x, y)))
+                    .filter(|&(x, y)| {
+                        let at = ((y * 4 + 1) * 640 + x * 4 + 1) * 4;
+                        let dark = (2..4).any(|shade| {
+                            colors[dwm_port::effects::palette_index(0xd2, shade)]
+                                == pixels[at..at + 3]
+                        });
+                        dark != rom.ink[y][x]
+                    })
+                    .count();
+                if wrong > 0 {
+                    failures.push(format!("hatch info egg {egg}: {wrong} portrait pixels"));
+                }
+            }
+        }
+    }
+    // A or B on the page: back to INFO/OK over the list, the cursor on INFO.
+    for last in [0u8, 1] {
+        let keys = [7u8, 0, 0, 0, last];
+        let mut args = vec![
+            "hatchinfo".to_string(),
+            "3000".into(),
+            "4".into(),
+            "2".into(),
+        ];
+        args.extend(keys.iter().map(|k| k.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.party = (1..=2).map(PartyMonster::from_enemy).collect();
+        g.reserve = (3..=4)
+            .map(|id| {
+                let mut m = PartyMonster::from_enemy(id);
+                m.egg = true;
+                m
+            })
+            .collect();
+        g.set_gold(3000);
+        g.open_breeding(Scene::Farm);
+        for key in keys {
+            g.breed_pages.clear();
+            g.breed_page = 0;
+            g.handle_key(match key {
+                7 => dwm_port::input::DOWN,
+                1 => 27,
+                _ => 13,
+            });
+        }
+        render::draw(&mut g, platform);
+        let diffs = compare(
+            &rom,
+            platform,
+            0..13,
+            &[0x65..=0x88, 0xa0..=0xa3, 0x40..=0x43, 0x8a..=0x99],
+        );
+        if !diffs.is_empty() {
+            failures.push(format!("hatch info exit with {last}: {diffs:?}"));
+        }
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

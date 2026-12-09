@@ -3105,11 +3105,31 @@ impl Canvas<'_> {
             }
         }
     }
+    /// The egg's pedigree page (`$07:$6468`, as INFO opens it from the shrine): the hatchling's
+    /// portrait in columns 1-6 of rows 10-15 and two windows at column 7, rows 0-8 and 9-17, one
+    /// for each parent: `DAD:`/`MOM:` and the parent's nickname (four tiles at column 12), its
+    /// species name (nine tiles, group 5) and family at columns 9-17 of rows 3 and 5 (rows 12 and
+    /// 14), then `MASTER:` and the master's name (four tiles at column 15). An unknown parent
+    /// (species `$FF`) leaves the two middle rows empty. The port keeps neither nicknames nor
+    /// master names, so those show as `???`, as an unfilled record does.
     fn hatch_info(&mut self, g: &Game, i: usize) {
-        if let Some(m) = g.roster_get(i) {
-            self.fill(0, 0, 160, 144, PAPER);
-            self.window(56, 0, 13, 5);
-            self.ui_text(64, 8, if m.egg { "EGG" } else { "" });
+        let Some(m) = g.roster_get(i) else { return };
+        self.fill(0, 0, 160, 144, PAPER);
+        self.monster_portrait(8, 80, m.species);
+        for (k, label) in ["DAD:", "MOM:"].into_iter().enumerate() {
+            let y = k as i32 * 72;
+            self.window(56, y, 13, 9);
+            self.menu_text(64, y + 8, LetterSheet::Field, label.to_string());
+            self.menu_text(96, y + 8, LetterSheet::Field, "???".to_string());
+            let parent = usize::from(m.parents[k]);
+            if parent < 254 {
+                self.ui_text(72, y + 24, truncate(species(parent).name, 9));
+                let family = crate::breeding::family_matcher(parent) - 0xf0;
+                self.ui_tile(72, y + 40, ROM_TEXT_FONT, 0x10 + family);
+                self.ui_text(80, y + 40, "family");
+            }
+            self.menu_text(64, y + 56, LetterSheet::Field, "MASTER:".to_string());
+            self.menu_text(120, y + 56, LetterSheet::Field, "???".to_string());
         }
     }
     /// HATCH's egg list (`$0A:$7757`, 12×9 at column 7, row 4): four rows of nine name tiles
