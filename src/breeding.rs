@@ -412,8 +412,9 @@ impl Game {
     /// `$14:$4308–$4592`: per-enemy-id fixed nicknames (`$4469`) and ids
     /// created as eggs (`$4586`), applied to story gifts and the starter.
     pub fn apply_created_identity(eid: usize, m: &mut PartyMonster) {
-        if let Some((_, name)) = CREATED_NAMES.iter().find(|(id, _)| *id == eid) {
+        if let Some((_, name, master)) = CREATED_NAMES.iter().find(|(id, ..)| *id == eid) {
             m.nickname = (*name).to_string();
+            m.master = (*master).to_string();
         }
         if CREATED_EGGS.contains(&eid) {
             m.egg = true;
@@ -1034,6 +1035,7 @@ impl Game {
                 father.display_name().to_string(),
                 mother.display_name().to_string(),
             ],
+            parent_masters: [father.master.clone(), mother.master.clone()],
             ..PartyMonster::default()
         }
     }

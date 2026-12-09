@@ -368,6 +368,16 @@ fn npc_breeding_lays_an_egg_with_their_monster() {
         loaded.reserve.last().unwrap().parent_names,
         egg.parent_names
     );
+    // The NPC's monster (enemy `$134`) was raised by Teto (`$14:$4472`...), the player's has no
+    // master name; the egg keeps each parent's (`CAD8`, `CAE1`), father first.
+    assert_eq!(partner.master, "Teto");
+    let masters = if own.female {
+        ["Teto", ""]
+    } else {
+        ["", "Teto"]
+    };
+    assert_eq!(egg.parent_masters, masters);
+    assert_eq!(loaded.reserve.last().unwrap().parent_masters, masters);
 }
 
 #[test]

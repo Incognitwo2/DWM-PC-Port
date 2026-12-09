@@ -3134,7 +3134,14 @@ impl Canvas<'_> {
                 self.ui_text(80, y + 40, "family");
             }
             self.menu_text(64, y + 56, LetterSheet::Field, "MASTER:");
-            self.menu_text(120, y + 56, LetterSheet::Field, "???");
+            // A parent raised by the player has the master `$CA42`, a squeezed "TERRY" of four
+            // tiles; the port's four letters are the nearest.
+            let master = match (parent < 254, m.parent_masters[k].as_str()) {
+                (false, _) => "???".to_string(),
+                (true, "") => g.hero_text("{HERO}").to_uppercase(),
+                (true, name) => name.to_string(),
+            };
+            self.ui_text(120, y + 56, truncate(&master, 4));
         }
     }
     /// HATCH's egg list (`$0A:$7757`, 12×9 at column 7, row 4): four rows of nine name tiles

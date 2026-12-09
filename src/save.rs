@@ -584,6 +584,25 @@ impl Game {
             }
             s.push('\n');
         }
+        // Optional master names (`+$0C` and the parents' `+$17`/`+$20`) of records whose
+        // master is not the player or whose eggs come from such parents.
+        if roster
+            .iter()
+            .any(|m| !m.master.is_empty() || m.parent_masters.iter().any(|n| !n.is_empty()))
+        {
+            s.push_str("MASTERS");
+            for m in &roster {
+                for name in std::iter::once(&m.master).chain(&m.parent_masters) {
+                    s.push(' ');
+                    s.push_str(&if name.is_empty() {
+                        "-".into()
+                    } else {
+                        escape_name(name)
+                    });
+                }
+            }
+            s.push('\n');
+        }
         // `255` keeps a record the next frame assigns (`normalize_roster`).
         // Saves whose records follow the roster order leave it out.
         if roster
@@ -1143,6 +1162,18 @@ impl Game {
             r.get::<String>()?;
             for monster in &mut roster {
                 for slot in &mut monster.parent_names {
+                    let name = r.get::<String>()?;
+                    if name != "-" {
+                        *slot = unescape_name(&name).ok_or("Invalid monster name")?;
+                    }
+                }
+            }
+        }
+        if r.0.clone().next() == Some("MASTERS") {
+            r.get::<String>()?;
+            for monster in &mut roster {
+                for slot in std::iter::once(&mut monster.master).chain(&mut monster.parent_masters)
+                {
                     let name = r.get::<String>()?;
                     if name != "-" {
                         *slot = unescape_name(&name).ok_or("Invalid monster name")?;
