@@ -3119,8 +3119,8 @@ impl Canvas<'_> {
         for (k, label) in ["DAD:", "MOM:"].into_iter().enumerate() {
             let y = k as i32 * 72;
             self.window(56, y, 13, 9);
-            self.menu_text(64, y + 8, LetterSheet::Field, label.to_string());
-            self.menu_text(96, y + 8, LetterSheet::Field, "???".to_string());
+            self.menu_text(64, y + 8, LetterSheet::Field, label);
+            self.menu_text(96, y + 8, LetterSheet::Field, "???");
             let parent = usize::from(m.parents[k]);
             if parent < 254 {
                 self.ui_text(72, y + 24, truncate(species(parent).name, 9));
@@ -3128,8 +3128,8 @@ impl Canvas<'_> {
                 self.ui_tile(72, y + 40, ROM_TEXT_FONT, 0x10 + family);
                 self.ui_text(80, y + 40, "family");
             }
-            self.menu_text(64, y + 56, LetterSheet::Field, "MASTER:".to_string());
-            self.menu_text(120, y + 56, LetterSheet::Field, "???".to_string());
+            self.menu_text(64, y + 56, LetterSheet::Field, "MASTER:");
+            self.menu_text(120, y + 56, LetterSheet::Field, "???");
         }
     }
     /// HATCH's egg list (`$0A:$7757`, 12×9 at column 7, row 4): four rows of nine name tiles
