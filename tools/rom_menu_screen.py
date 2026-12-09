@@ -1034,8 +1034,67 @@ def library_flow_lines():
         yield f"{','.join(map(str, owned))}|{','.join(map(str, presses))} => " + ';'.join(steps)
 
 
+def preview_deal_lines():
+    """`eidA,eidB|owned species => text id|name` for the shrine's preview of the pair's child
+    (`$0A:$5471`: `$6F9` owned, `$70C` listed in `$0A:$54C7`, else `$6FA`)."""
+    import random
+    global TEXT, HOLD_SCENE
+    TEXT = False
+    HOLD_SCENE = True
+    rng = random.Random(11)
+    cases = []
+    for k in range(36):
+        a, b = rng.sample(range(1, 150), 2)
+        owned = sorted(rng.sample(range(0, 215), [0, 0, 40, 120, 215][k % 5]))
+        cases.append((a, b, owned))
+    pick = [DOWN] * 3 + [A, DOWN, A]
+    for a, b, owned in cases:
+        TEXTS.clear()
+        BUFFERS.clear()
+        try:
+            bb = battle.setup([1, 2, 3], [1])
+            bb.far_stubs = {}
+            bb.g.hooks[0x3473] = bb._ret
+            log_texts(bb)
+            m = bb.g.mem
+            bb.create(3, a)
+            bb.create(4, b)
+            tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
+            m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
+            m[0xFF40] = 0x93
+            set_gold(m, 500)
+            set_names(m, 5)
+            for i in range(5):
+                m[0xCB0C + 0x95 * i] = 12
+                m[0xCAC1 + 0x95 * i] = 2 if i < 3 else 1
+            m[0xCAC1 + 0x95 * 3 + 0x0B] = 0
+            m[0xCAC1 + 0x95 * 4 + 0x0B] = 1
+            m[0xCA8D] = 3
+            for k in range(3):
+                m[0xCA8E + k] = k
+            for i in range(0xCA94, 0xCA94 + 30):
+                m[i] = 0
+            for species in owned:
+                m[0xCA94 + (species >> 3)] |= 0x80 >> (species & 7)
+            m[0xC8EF], m[0xC905] = 6, 0
+            run_presses(bb, [A] + pick + pick)
+        except RuntimeError:
+            continue
+        if (m[0xC8E8], m[0xCAC0]) != (3, 4):
+            continue  # a dropped press picked other parents
+        shown = [(t, buf) for t, buf in zip(TEXTS, BUFFERS) if t in (9, 0xA, 0x1C)]
+        if not shown:
+            continue
+        t, buf = shown[-1]
+        yield (f"{a},{b}|{','.join(map(str, owned))} => {t:X}|{buf}")
+
+
 def main():
     name, *rest = sys.argv[1:]
+    if name == 'previews':
+        for line in preview_deal_lines():
+            print(line, flush=True)
+        return
     if name == 'libflow':
         for line in library_flow_lines():
             print(line, flush=True)
