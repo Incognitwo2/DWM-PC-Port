@@ -289,6 +289,9 @@ fn shop_and_queued_audio_render_with_owned_native_resources() {
     g.handle_key(13);
     render::draw(&mut g, &mut p);
     close_text(&mut g);
+    g.handle_key(13);
+    g.tick_shop();
+    close_text(&mut g);
     after_text(&mut g);
     audio.pump(&mut g).unwrap();
     g.story.pages.clear();
