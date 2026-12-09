@@ -187,6 +187,9 @@ fn menus_match_the_cartridge_screens() {
     if run("npc") {
         npc_breeding(&mut platform);
     }
+    if run("takealong") {
+        take_along_menu(&mut platform);
+    }
     if run("hatch") {
         hatch_menu(&mut platform);
     }
@@ -1626,6 +1629,49 @@ fn egg_service_screens(platform: &mut Platform) {
             if !diffs.is_empty() {
                 failures.push(format!("egg names {presses:?}: {diffs:?}"));
             }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Menu 11 (`$0A:$6966`): YES/NO, then with a full party the list of the party and the newborn
+/// (`$75F3`, `$76E5`), and INFO/OK over it.
+fn take_along_menu(platform: &mut Platform) {
+    use dwm_port::game::PartyMonster;
+    let mut failures = Vec::new();
+    for (party, keys) in [
+        (3usize, vec![]),
+        (2, vec![]),
+        (3, vec![0u8]),
+        (3, vec![0, 7]),
+        (3, vec![0, 0]),
+        (3, vec![0, 7, 7, 7, 0]),
+    ] {
+        let mut args = vec!["takealong".to_string(), party.to_string()];
+        args.extend(keys.iter().map(|k| k.to_string()));
+        let rom = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let (mut g, _dir) = new_game();
+        g.party = (1..=party).map(PartyMonster::from_enemy).collect();
+        g.reserve = vec![PartyMonster::from_enemy(party + 1)];
+        for m in g.party.iter_mut().chain(g.reserve.iter_mut()) {
+            m.level = 12;
+        }
+        g.story.enabled = true;
+        g.rom_room = Some(0);
+        g.story.set(dwm_port::breeding::BREED_EGG_SLOT, 1);
+        g.open_take_along();
+        for key in &keys {
+            g.breed_pages.clear();
+            g.breed_page = 0;
+            g.handle_key(match key {
+                7 => dwm_port::input::DOWN,
+                _ => 13,
+            });
+        }
+        render::draw(&mut g, platform);
+        let diffs = compare(&rom, platform, 0..18, &[0x61..=0x75, 0xb0..=0xd3]);
+        if !diffs.is_empty() {
+            failures.push(format!("take along {party} keys {keys:?}: {diffs:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

@@ -201,6 +201,31 @@ def hatchinfo(gold, count, eggs, presses=()):
     return hatch(gold, count, eggs, presses)
 
 
+def takealong(party, presses=()):
+    """Menu 11 (`$0A:$6966`) with `party` travellers and the newborn resting at the farm."""
+    global TEXT, HOLD_SCENE, A_TWO_FRAMES
+    TEXT = False
+    HOLD_SCENE = A_TWO_FRAMES = True
+    b = battle.setup(list(range(1, party + 1)), [1])
+    b.far_stubs = {}
+    b.g.hooks[0x3473] = b._ret
+    log_texts(b)
+    m = b.g.mem
+    b.create(party, party + 1)
+    tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
+    m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
+    m[0xFF40] = 0x93
+    set_names(m, party + 1)
+    for i in range(party + 1):
+        m[0xCB0C + 0x95 * i] = 12
+        m[0xCAC1 + 0x95 * i] = 2 if i < party else 1
+    m[0xCA40] = party
+    m[0xC83C] = 0xFF
+    m[0xC8EF], m[0xC905] = 0xB, 0
+    run_menu(b, 0xB, 0x0A, 0x6966, presses)
+    return settled(b, 0x0A, 0x6966)
+
+
 def eggsvc(gold, count, eggs, presses=()):
     """The egg service (`$0A:$6095`, menu 7) with the last `eggs` of `count` records as eggs."""
     global TEXT
@@ -569,7 +594,7 @@ def eggint(gold, presses=()):
     return screen(b)
 
 
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'hatchinfo': (hatchinfo, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'libpic1': (library_shade(1), 1), 'libpic3': (library_shade(3), 1), 'libtext': (library_text, 2), 'vault': (vault, 1), 'vaultqty': (vault_quantity, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1), 'eggint': (eggint, 1)}
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'hatchinfo': (hatchinfo, 3), 'takealong': (takealong, 1), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'libpic1': (library_shade(1), 1), 'libpic3': (library_shade(3), 1), 'libtext': (library_text, 2), 'vault': (vault, 1), 'vaultqty': (vault_quantity, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1), 'eggint': (eggint, 1)}
 
 
 def quantity_editor():
