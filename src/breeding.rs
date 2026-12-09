@@ -456,14 +456,7 @@ impl Game {
         use phase::*;
         matches!(
             self.breed_phase,
-            RECORD
-                | EGG_OFFER
-                | TAKE_ALONG
-                | HATCH_OFFER
-                | NPC_OFFER
-                | NPC_SURE
-                | NPC_START
-                | NPC_RECORD
+            RECORD | EGG_OFFER | TAKE_ALONG | NPC_OFFER | NPC_SURE | NPC_START | NPC_RECORD
         )
     }
     /// Opens the shrine menu ("What can I do for you?", `$6F0`).
@@ -632,12 +625,18 @@ impl Game {
                 self.breed_confirm = Some((i, at ^ 1));
             } else if cancel {
                 self.breed_confirm = None;
+                if self.breed_phase == phase::HATCH_OFFER {
+                    // `$0A:$5BAD`: B says the egg list's text (`$702`) and goes back to it.
+                    self.breed_say(PICK_EGG, 0x702, &[]);
+                }
             } else if confirm && at == 0 {
                 self.breed_info = true;
             } else if confirm {
                 self.breed_confirm = None;
                 if self.breed_phase == phase::NPC_PICK {
                     self.npc_choose(i);
+                } else if self.breed_phase == phase::HATCH_OFFER {
+                    self.pay_and_hatch();
                 } else {
                     self.choose_parent(i);
                 }
@@ -732,7 +731,9 @@ impl Game {
                     self.breed_egg = Some(i - self.party.len());
                     let plus = self.roster_get(i).map_or(0, |m| m.plus);
                     let fee = hatch_fee(plus).to_string();
+                    // `$0A:$5B46`: "Costs {fee}G to hatch it. Okay?" under INFO/OK (`$79BE`).
                     self.breed_say(HATCH_OFFER, 0x704, &[&fee]);
+                    self.breed_confirm = Some((i, 0));
                 }
             }
             SEND_WHICH if confirm => {
@@ -750,10 +751,9 @@ impl Game {
             }
             RECORD if yes => self.lay_egg(),
             RECORD if no => self.breed_menu_again(),
-            EGG_OFFER | HATCH_OFFER if yes => self.pay_and_hatch(),
+            EGG_OFFER if yes => self.pay_and_hatch(),
             // "Then I'll send the egg to the farm!"
             EGG_OFFER if no => self.breed_notice(MENU, 0x701, &[]),
-            HATCH_OFFER if no => self.breed_menu_again(),
             TAKE_ALONG if yes => {
                 let Some(egg) = self.breed_egg else {
                     return self.breed_menu_again();

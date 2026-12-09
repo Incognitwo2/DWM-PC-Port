@@ -2763,7 +2763,12 @@ impl Canvas<'_> {
         };
         if matches!(
             shown,
-            phase::MENU | phase::PICK_FIRST | phase::PICK_SECOND | phase::PICK_EGG | phase::RECORD
+            phase::MENU
+                | phase::PICK_FIRST
+                | phase::PICK_SECOND
+                | phase::PICK_EGG
+                | phase::HATCH_OFFER
+                | phase::RECORD
         ) {
             self.shrine(g);
             return;
@@ -2876,10 +2881,24 @@ impl Canvas<'_> {
                 self.ui_tile(8, 8 + g.breed_cursor as i32 * 16, ROM_WINDOW_TILES, 0x18);
             }
         } else {
-            let item = usize::from(shown == phase::PICK_EGG);
-            self.ui_tile(8, 8 + item as i32 * 16, ROM_WINDOW_TILES, 0x19);
-            if shown == phase::PICK_EGG {
+            let hatching = matches!(shown, phase::PICK_EGG | phase::HATCH_OFFER);
+            self.ui_tile(
+                8,
+                8 + usize::from(hatching) as i32 * 16,
+                ROM_WINDOW_TILES,
+                0x19,
+            );
+            if hatching {
                 self.hatch_list(g);
+                if let Some((i, at)) = g.breed_confirm {
+                    if g.breed_info {
+                        self.hatch_info(g, i);
+                        return;
+                    }
+                    // `$0A:$79BE` (column 12, row 0): INFO and OK, cursor `$E8` in column 13.
+                    self.rom_window(0xa, 0x79be, LetterSheet::Farm);
+                    self.ui_tile(104, 8 + at as i32 * 16, ROM_WINDOW_TILES, 0x18);
+                }
                 return self.shrine_text(g);
             }
             self.window(0, 16, 7, 11);
@@ -3084,6 +3103,13 @@ impl Canvas<'_> {
             for (row, line) in page.lines().take(2).enumerate() {
                 self.ui_text(8, 112 + row as i32 * 16, truncate(line, 18));
             }
+        }
+    }
+    fn hatch_info(&mut self, g: &Game, i: usize) {
+        if let Some(m) = g.roster_get(i) {
+            self.fill(0, 0, 160, 144, PAPER);
+            self.window(56, 0, 13, 5);
+            self.ui_text(64, 8, if m.egg { "EGG" } else { "" });
         }
     }
     /// HATCH's egg list (`$0A:$7757`, 12×9 at column 7, row 4): four rows of nine name tiles

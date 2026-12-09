@@ -875,14 +875,12 @@ fn shrine_eggs_can_wait_and_hatch_later_into_a_full_party() {
     g.party.push(filler);
     let fee = breeding::hatch_fee(g.reserve[0].plus);
     shrine_pick(&mut g, 1); // HATCH EGG
-    shrine_pick(&mut g, 0); // the only egg
-    shrine_pick(&mut g, 0);
+    shrine_pick(&mut g, 0); // the only egg, then INFO/OK: OK pays
     assert!(g.breed_pages.join(" ").says("enough money"));
     g.breeding_key(true, false, 0);
     g.set_gold(fee);
     shrine_pick(&mut g, 1);
-    shrine_pick(&mut g, 0); // the only egg
-    shrine_pick(&mut g, 0);
+    shrine_pick(&mut g, 0); // the only egg, then INFO/OK: OK pays
     assert_eq!(g.breed_phase, breeding::phase::BORN);
     assert_eq!(g.gold(), 0);
     g.breeding_key(true, false, 0);

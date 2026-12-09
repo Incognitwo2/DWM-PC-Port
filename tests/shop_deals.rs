@@ -89,7 +89,10 @@ fn shop_deals_match_the_cartridge() {
             .map(|v| v.parse().unwrap())
             .collect()
     };
-    assert!(text.lines().count() >= 40, "the sweep printed too few cases");
+    assert!(
+        text.lines().count() >= 40,
+        "the sweep printed too few cases"
+    );
     let mut failures = Vec::new();
     for line in text.lines() {
         let (input, rom) = line.split_once(" => ").unwrap();

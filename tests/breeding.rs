@@ -102,8 +102,7 @@ fn shrine_lays_an_egg_and_hatches_it_for_a_fee() {
     g.set_gold(0);
     pick(&mut g, 1); // HATCH EGG
     assert!(text(&g).says("Which egg"));
-    pick(&mut g, 0);
-    answer(&mut g, true);
+    pick(&mut g, 0); // the egg, then INFO/OK: OK pays
     assert!(text(&g).says("enough money"));
     assert!(g.reserve.last().unwrap().egg);
     g.breeding_key(true, false, 0);
@@ -111,7 +110,6 @@ fn shrine_lays_an_egg_and_hatches_it_for_a_fee() {
     g.set_gold(fee + 7);
     pick(&mut g, 1);
     pick(&mut g, 0);
-    answer(&mut g, true);
     assert_eq!(g.gold(), 7);
     read(&mut g);
     assert!(text(&g).says("Give it a name"));

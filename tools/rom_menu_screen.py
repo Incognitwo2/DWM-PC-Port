@@ -50,6 +50,7 @@ def boot():
 
 BUFFERS = []  # `C180`-`C1AF` at each of those texts
 TEXTS = []  # text ids the ROM prints (`$0AD9`), in order
+HOLD_SCENE = False  # keep `$5F:$46B1` off the shrine's list (`C0D8`)
 TEXT = True  # run the typewriter; the shrine scenarios turn it off (they skip greetings)
 
 
@@ -59,6 +60,8 @@ def frame(b, bank, entry, press=0):
     if not TEXT:
         m[0xC825] = 0
     m[0xDD80] = m[0xDD9A] = 0xFF
+    if HOLD_SCENE:
+        m[0xC850] = 0xFC  # the harness' mode routine (`$5F:$46B1`) would count up in `C0D8`
     b.call(bank, entry, budget=60_000_000)
     # Text states: run the typewriter (ROM0 `$0618`) until it is done.
     for _ in range(400 if TEXT else 0):
@@ -737,8 +740,75 @@ def arena_deal_lines():
                f"{cursor}|{' '.join(f'{t:X}' for t in TEXTS)}")
 
 
+HATCH_DEALS = [
+    # (gold, eggs, plus of each egg, presses): the shrine's HATCH EGG (`$0A:$590B`), whose
+    # egg list asks INFO or OK (`$79BE`); OK pays (plus + 1) x 10 G.
+    (500, 1, [0], [DOWN, A, A, DOWN, A]),            # HATCH, the egg, OK
+    (500, 1, [5], [DOWN, A, A, DOWN, A]),
+    (60, 1, [5], [DOWN, A, A, DOWN, A]),             # exactly the fee
+    (59, 1, [5], [DOWN, A, A, DOWN, A]),             # one short
+    (0, 1, [0], [DOWN, A, A, DOWN, A]),
+    (500, 1, [0], [DOWN, A, A, B]),                  # B at INFO/OK: the list again
+    (500, 1, [0], [DOWN, A, A, B, B]),               # ... and B at the list: the menu
+    (500, 1, [0], [DOWN, A, A, B, A, DOWN, A]),      # back in the list, choose, OK
+    (500, 1, [0], [DOWN, A, B]),                     # B at the list
+    (500, 1, [0], [DOWN, A, A, DOWN, UP, A]),        # the cursor back on INFO is not OK
+    (500, 2, [0, 3], [DOWN, A, A, DOWN, A]),         # the first egg
+    (500, 2, [0, 3], [DOWN, A, DOWN, A, DOWN, A]),   # the second egg
+    (500, 2, [0, 3], [DOWN, A, UP, A, DOWN, A]),
+    (20, 2, [0, 3], [DOWN, A, DOWN, A, DOWN, A]),    # the second costs 40: too poor
+    (20, 2, [0, 3], [DOWN, A, A, DOWN, A]),          # the first costs 10
+    (500, 1, [0], [DOWN, A, DOWN, A]),               # the egg
+    (500, 1, [99], [DOWN, A, A, DOWN, A]),           # a large plus
+    (999, 1, [98], [DOWN, A, A, DOWN, A]),
+    (5, 1, [0], [A, B]),                             # BREED, B
+]
+
+
+def hatch_deal_lines():
+    """`gold|eggs|plus|presses => gold|texts` for each of HATCH_DEALS."""
+    global TEXT, HOLD_SCENE
+    TEXT = False
+    HOLD_SCENE = True
+    for gold, eggs, pluses, presses in HATCH_DEALS:
+        TEXTS.clear()
+        count = 4 + eggs  # three in the party, one resting, then the eggs
+        b = battle.setup([1, 2, 3], [1])
+        b.far_stubs = {}
+        b.g.hooks[0x3473] = b._ret
+        log_texts(b)
+        m = b.g.mem
+        for i in range(3, count):
+            b.create(i, i + 1)
+        tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
+        m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
+        m[0xFF40] = 0x93
+        set_gold(m, gold)
+        for i in range(count):
+            m[0xCB0C + 0x95 * i] = 12
+        set_names(m, count)
+        for k, plus in enumerate(pluses):
+            m[0xCAC1 + 0x95 * (4 + k) + 0x63] = 1
+            m[0xCB23 + 0x95 * (4 + k)] = plus
+        m[0xC8EF], m[0xC905] = 6, 0
+        for _ in range(40):
+            frame(b, 0x0A, 0x4BC3)
+        for bit in presses:
+            for _ in range(2 if bit == 0 else 1):  # an A press lasts two frames
+                frame(b, 0x0A, 0x4BC3, BUTTONS[bit])
+            for _ in range(GAP):
+                frame(b, 0x0A, 0x4BC3)
+        got = m[0xCA4B] | m[0xCA4C] << 8 | m[0xCA4D] << 16
+        yield (f"{gold}|{eggs}|{','.join(map(str, pluses))}|{','.join(map(str, presses))}"
+               f" => {got}|{' '.join(f'{t:X}' for t in TEXTS)}")
+
+
 def main():
     name, *rest = sys.argv[1:]
+    if name == 'hatchdeals':
+        for line in hatch_deal_lines():
+            print(line, flush=True)
+        return
     if name == 'arenadeals':
         for line in arena_deal_lines():
             print(line, flush=True)
