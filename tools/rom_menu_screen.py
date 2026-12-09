@@ -410,6 +410,40 @@ def name_tiles(group, tiles, presses=()):
     return [''.join(r) for r in ink], ['00 ' * 19 + '00'] * 18
 
 
+def library_text(species, owned, presses=()):
+    """The Library page's parents (bank `$4D` group 0, nine tiles each) and description (group 1,
+    three lines of eighteen tiles) from a fresh typer (`$12:$6456`): blocks 0-1 the parents,
+    blocks 2-4 the description lines. The page's own typer is garbled by the lists before it."""
+    b = boot()
+    m = b.g.mem
+    m[0xCAC0] = species
+    for i in range(0xCA94, 0xCA94 + 30):
+        m[i] = 0
+    if owned:
+        m[0xCA94 + (species >> 3)] |= 0x80 >> (species & 7)
+    rows = []
+    for group, hl, de in ((0, 0x91D0, 0x1201), (1, 0x94A0, 0x1203)):
+        m[0xC822] = group
+        m[0xC823] = species if group or owned else 0xFF
+        b.g.h, b.g.l, b.g.d, b.g.e = hl >> 8, hl & 255, de >> 8, de & 255
+        saved = m[0xFFFF]
+        m[0xFFFF] = 0  # no VBlank handler between the typer's writes
+        b.call(0x12, 0x6456, budget=40_000_000)
+        m[0xFFFF] = saved
+        tiles = [bytes(m[hl + 16 * t:hl + 16 * t + 16]) for t in range(18 if group == 0 else 54)]
+        for first, count in ((0, 9), (9, 9)) if group == 0 else ((0, 18), (18, 18), (36, 18)):
+            for y in range(8):
+                row = ['.'] * 160
+                for t in range(count):
+                    hi = tiles[first + t][2 * y + 1]
+                    for x in range(8):
+                        if hi >> (7 - x) & 1:
+                            row[t * 8 + x] = '#'
+                rows.append(''.join(row))
+    rows += ['.' * 160] * (144 - len(rows))
+    return rows, ['00 ' * 19 + '00'] * 18
+
+
 # name -> (function, number of leading scenario arguments before the presses)
 def namer(count, presses=()):
     """Menu 9, the Monster Namer (`$12:$6842`): the party list, then "Are you sure?"."""
@@ -500,7 +534,7 @@ def eggint(gold, presses=()):
     return screen(b)
 
 
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'vault': (vault, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1), 'eggint': (eggint, 1)}
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'libtext': (library_text, 2), 'vault': (vault, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1), 'eggint': (eggint, 1)}
 
 
 def main():

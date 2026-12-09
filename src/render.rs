@@ -63,40 +63,55 @@ impl Canvas<'_> {
         }
     }
     fn ui_text(&mut self, x: i32, y: i32, text: impl AsRef<str>) {
-        for (i, ch) in text.as_ref().chars().enumerate() {
-            let code = match ch {
-                '0'..='9' => ch as usize - '0' as usize,
-                'A'..='Z' => 0x24 + ch as usize - 'A' as usize,
-                'a'..='z' => 0x3e + ch as usize - 'a' as usize,
-                ' ' => 0x62,
-                '\'' => 0x5c,
-                '>' => 0x5d,
-                ',' => 0x5e,
-                '.' => 0x5f,
-                '!' => 0x63,
-                '?' => 0x64,
-                '-' => 0x9c,
-                '/' => 0x9e,
-                '+' => 0xa2,
-                ':' => 0xa3,
-                ';' => 0x60,
-                '"' => 0x65,
-                '[' => 0x96,
-                ']' => 0x97,
-                '&' => 0xb6,
-                '*' => 0x9f,
-                '~' => 0x9d,
-                '(' => 0xa0,
-                ')' => 0xa1,
-                '♂' => 0xa7,
-                '♀' => 0xa8,
-                '★' => 0xac,
-                '…' => 0x61,
-                _ => 0x64,
+        // The typer draws a contraction (`'t`, `'s` ..., codes `$66`-`$71`) as one tile, which
+        // the extracted text spells with two characters.
+        let chars: Vec<char> = text.as_ref().chars().collect();
+        let (mut i, mut tile) = (0, 0);
+        while i < chars.len() {
+            let ch = chars[i];
+            i += 1;
+            let contraction = (ch == '\'' && tile > 0 && chars[i - 2].is_alphabetic())
+                .then(|| chars.get(i).and_then(|c| "ltsrmyvdecnT".find(*c)))
+                .flatten();
+            let code = if let Some(n) = contraction {
+                i += 1;
+                0x66 + n
+            } else {
+                match ch {
+                    '0'..='9' => ch as usize - '0' as usize,
+                    'A'..='Z' => 0x24 + ch as usize - 'A' as usize,
+                    'a'..='z' => 0x3e + ch as usize - 'a' as usize,
+                    ' ' => 0x62,
+                    '\'' => 0x5c,
+                    '>' => 0x5d,
+                    ',' => 0x5e,
+                    '.' => 0x5f,
+                    '!' => 0x63,
+                    '?' => 0x64,
+                    '-' => 0x9c,
+                    '/' => 0x9e,
+                    '+' => 0xa2,
+                    ':' => 0xa3,
+                    ';' => 0x60,
+                    '"' => 0x65,
+                    '[' => 0x96,
+                    ']' => 0x97,
+                    '&' => 0xb6,
+                    '*' => 0x9f,
+                    '~' => 0x9d,
+                    '(' => 0xa0,
+                    ')' => 0xa1,
+                    '♂' => 0xa7,
+                    '♀' => 0xa8,
+                    '★' => 0xac,
+                    '…' => 0x61,
+                    _ => 0x64,
+                }
             };
-            if x + i as i32 * 8 + 8 <= 160 {
-                self.ui_tile(x + i as i32 * 8, y, ROM_TEXT_FONT, code);
+            if x + tile * 8 + 8 <= 160 {
+                self.ui_tile(x + tile * 8, y, ROM_TEXT_FONT, code);
             }
+            tile += 1;
         }
     }
     /// Menu text from the screen's own letter sheet, then the shared window

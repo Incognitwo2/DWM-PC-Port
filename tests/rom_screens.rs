@@ -1147,9 +1147,60 @@ fn library_pages(platform: &mut Platform) {
                 }
             }
         }
-        let diffs = compare(&typed, platform, 0..11, &[]);
+        // The parents (group 0, rows 4 and 6, with the family icon) and the three description
+        // lines (group 1, rows 12, 14 and 16) from the ROM's own `$12:$6456`, run on a fresh
+        // machine.
+        let id = shown.to_string();
+        let text = rom_screen(&["libtext", &id, "1"]);
+        let more = typed_names(
+            &text,
+            &[
+                (4, 10, 9, 0),
+                (6, 10, 9, 1),
+                (12, 1, 18, 2),
+                (14, 1, 18, 3),
+                (16, 1, 18, 4),
+            ],
+        );
+        for r in 0..144 {
+            for c in 0..160 {
+                typed.ink[r][c] |= more.ink[r][c];
+            }
+        }
+        for r in 0..18 {
+            for c in 0..20 {
+                typed.tiles[r][c] |= more.tiles[r][c];
+            }
+        }
+        let diffs = compare(&typed, platform, 0..17, &[]);
         if !diffs.is_empty() {
             failures.push(format!("library page text {shown}: {diffs:?}"));
+        }
+    }
+    // The parents and description alone (the page itself is compared above), over species with
+    // contractions, long lines and every family.
+    for shown in [2usize, 37, 64, 90, 133, 160, 187, 214] {
+        let (mut g, _dir) = new_game();
+        g.story.enabled = true;
+        g.caught_species = [false; 221];
+        g.caught_species[shown] = true;
+        g.story.set(LIBRARY_PAGE, shown as u8 + 1);
+        g.story.frame |= 16;
+        render::draw(&mut g, platform);
+        let text = rom_screen(&["libtext", &shown.to_string(), "1"]);
+        let typed = typed_names(
+            &text,
+            &[
+                (4, 10, 9, 0),
+                (6, 10, 9, 1),
+                (12, 1, 18, 2),
+                (14, 1, 18, 3),
+                (16, 1, 18, 4),
+            ],
+        );
+        let diffs = compare(&typed, platform, 0..17, &[]);
+        if !diffs.is_empty() {
+            failures.push(format!("library text {shown}: {diffs:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
