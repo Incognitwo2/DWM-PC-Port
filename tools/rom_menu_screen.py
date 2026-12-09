@@ -61,7 +61,8 @@ def frame(b, bank, entry, press=0):
         m[0xC825] = 0
     m[0xDD80] = m[0xDD9A] = 0xFF
     if HOLD_SCENE:
-        m[0xC850] = 0xFC  # the harness' mode routine (`$5F:$46B1`) would count up in `C0D8`
+        # The harness' mode routine (`$5F:$46A6`) would count up in `C0D8`, the lists.
+        b.g.hooks[0x46A6] = lambda g: b._ret(g) if g.rom_bank == 0x5F else None
     b.call(bank, entry, budget=60_000_000)
     # Text states: run the typewriter (ROM0 `$0618`) until it is done.
     for _ in range(400 if TEXT else 0):
@@ -803,8 +804,158 @@ def hatch_deal_lines():
                f" => {got}|{' '.join(f'{t:X}' for t in TEXTS)}")
 
 
+def _breed_cases():
+    """Parents picked by list row (Down r times, A, then INFO/OK: Down, A) over rosters of
+    (level, female, in the party); the party is always the first records."""
+    cases = []
+
+    def pick(row):
+        return [DOWN] * row + [A, DOWN, A]
+
+    rosters = [
+        [(12, 0, 1), (12, 1, 1), (12, 0, 1), (12, 1, 0)],      # three travellers, one resting
+        [(12, 0, 1), (12, 1, 1), (12, 0, 0), (12, 1, 0)],      # two travellers
+        [(12, 0, 1), (12, 1, 0), (12, 0, 0)],                  # one traveller
+        [(12, 0, 1), (9, 1, 1), (10, 0, 1), (12, 1, 0)],       # a low level, and 10 exactly
+        [(12, 0, 1), (12, 0, 1), (12, 1, 1), (12, 1, 0), (30, 0, 0)],
+    ]
+    for roster in rosters:
+        n = len(roster)
+        for r1 in range(min(n, 3)):
+            for r2 in range(min(n - 1, 2)):
+                cases.append((roster, [A] + pick(r1) + pick(r2) + [A]))        # YES
+    cases.append((rosters[0], [A] + pick(0) + pick(0) + [DOWN, A]))          # NO
+    cases.append((rosters[0], [A] + pick(0) + pick(0) + [B]))                # B
+    cases.append((rosters[0], [A] + pick(0) + [B]))                          # B at INFO/OK
+    cases.append((rosters[0], [A] + pick(0) + pick(0) + [B, B]))
+    cases.append((rosters[0], [A, B]))
+    cases.append((rosters[0], [A, A, DOWN, B, A, DOWN, A]))
+    return cases
+
+
+BREED_DEALS = _breed_cases()
+
+
+def breed_setup(records, gold=500):
+    """The shrine (menu 6) over `records` = (level, female, in the party) and a roster order."""
+    count = len(records)
+    b = battle.setup([1, 2, 3], [1])
+    b.far_stubs = {}
+    b.g.hooks[0x3473] = b._ret
+    log_texts(b)
+    m = b.g.mem
+    for i in range(3, count):
+        b.create(i, i + 1)
+    tiles = emit_graphics.decode_stream(battle.ROM, 0x2e, 0)
+    m[0x8D00:0x8D00 + len(tiles)] = bytes(tiles)
+    m[0xFF40] = 0x93
+    set_gold(m, gold)
+    set_names(m, count)
+    party = [i for i, r in enumerate(records) if r[2]]
+    for i, (level, female, member) in enumerate(records):
+        m[0xCB0C + 0x95 * i] = level
+        m[0xCAC1 + 0x95 * i + 0x0B] = int(female)
+        m[0xCAC1 + 0x95 * i] = 2 if member else 1
+    m[0xCA8D] = len(party)
+    for k, i in enumerate(party):
+        m[0xCA8E + k] = i
+    m[0xC8EF], m[0xC905] = 6, 0
+    return b
+
+
+def run_presses(b, presses, bank=0x0A, entry=0x4BC3):
+    for _ in range(40):
+        frame(b, bank, entry)
+    for bit in presses:
+        for _ in range(2 if bit == 0 else 1):  # an A press lasts two frames
+            frame(b, bank, entry, BUTTONS[bit])
+        for _ in range(GAP):
+            frame(b, bank, entry)
+
+
+def breed_deal_lines():
+    global TEXT, HOLD_SCENE
+    TEXT = False
+    HOLD_SCENE = True
+    for records, presses in BREED_DEALS:
+        TEXTS.clear()
+        b = breed_setup(records)
+        try:
+            run_presses(b, presses)
+        except RuntimeError:
+            continue  # the harness' text routine ran out of budget: skip the case
+        m = b.g.mem
+        got = m[0xCA4B] | m[0xCA4C] << 8 | m[0xCA4D] << 16
+        yield (f"{';'.join(f'{l},{int(f)},{int(p)}' for l, f, p in records)}|"
+               f"{','.join(map(str, presses))} => {got}|{' '.join(f'{t:X}' for t in TEXTS)}")
+
+
+def _npc_cases():
+    """Menu 5 (`$0A:$442D`): the offer's YES/NO, the list (A then INFO/OK: Down, A), "start?" and
+    the journal question; B and NO go back to the offer."""
+    cases = []
+
+    def pick(row):
+        return [DOWN] * row + [A, DOWN, A]
+
+    rosters = [
+        [(12, 0, 1), (12, 1, 1), (12, 0, 1), (12, 1, 0)],   # three travellers
+        [(12, 0, 1), (12, 1, 1), (12, 0, 0), (12, 1, 0)],   # two
+        [(12, 0, 1), (12, 1, 0), (12, 0, 0)],               # one
+        [(12, 0, 1), (9, 1, 1), (10, 0, 1), (12, 1, 0)],    # a low level, and 10 exactly
+    ]
+    for roster in rosters:
+        for row in range(min(len(roster), 3)):
+            cases.append((roster, [A] + pick(row) + [A, A]))          # the whole ceremony
+    r0 = rosters[0]
+    cases += [
+        (r0, [A] + pick(0) + [DOWN, A]),             # NO at "start?"
+        (r0, [A] + pick(0) + [B]),                   # B at "start?"
+        (r0, [A] + pick(0) + [A, DOWN, A]),          # NO at the journal question
+        (r0, [A] + pick(0) + [A, B]),                # B at the journal question
+        (r0, [A, B]),                                # B at the list
+        (r0, [A, A, B]),                             # B at INFO/OK
+        (r0, [A, DOWN, A, B]),
+        (r0, [DOWN, A]),                             # NO at the offer
+        (r0, [B]),                                   # B at the offer
+        (r0, [A, B, A] + pick(1) + [A, A]),          # the offer again, then a different row
+        (r0, [A, A, B, DOWN, A, DOWN, A, A, A]),     # the cursor stays after B at INFO/OK
+    ]
+    return cases
+
+
+NPC_DEALS = _npc_cases()
+
+
+def npc_deal_lines():
+    """`records|presses => non-egg records left|texts` for each of NPC_DEALS."""
+    global TEXT, HOLD_SCENE
+    TEXT = False
+    HOLD_SCENE = True
+    for records, presses in NPC_DEALS:
+        TEXTS.clear()
+        b = breed_setup(records)
+        m = b.g.mem
+        m[0xC8EF], m[0xC8F7] = 5, 101
+        try:
+            run_presses(b, presses, entry=0x442D)
+        except RuntimeError:
+            continue
+        left = sum(1 for i in range(20) if m[0xCAC1 + 0x95 * i] and not m[0xCAC1 + 0x95 * i + 0x63])
+        yield (f"{';'.join(f'{l},{int(f)},{int(p)}' for l, f, p in records)}|"
+               f"{','.join(map(str, presses))} => {left}|{' '.join(f'{t:X}' for t in TEXTS)}")
+
+
 def main():
     name, *rest = sys.argv[1:]
+    if name == 'npcdeals':
+        for line in npc_deal_lines():
+            print(line, flush=True)
+        return
+    if name == 'breeddeals':
+        for line in breed_deal_lines():
+            print(line, flush=True)
+        return
     if name == 'hatchdeals':
         for line in hatch_deal_lines():
             print(line, flush=True)
