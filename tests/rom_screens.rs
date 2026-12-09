@@ -1095,7 +1095,7 @@ fn library_pages(platform: &mut Platform) {
     // (owned, presses, species shown)
     let cases: [(&[usize], &[usize], usize); 4] = [
         (&[1, 2], &[0, 7, 0], 1),
-        (&[20, 21, 22], &[7, 0, 0], 20),
+        (&[20, 21, 22], &[7, 0, 7, 7, 0], 22),
         (&[20, 21, 22], &[7, 0, 7, 0], 21),
         (&[110, 111, 112], &[], 0),
     ];
@@ -1119,6 +1119,42 @@ fn library_pages(platform: &mut Platform) {
         let diffs = compare(&rom, platform, 0..18, &[0x14..=0x7f, 0x80..=0xac]);
         if !diffs.is_empty() {
             failures.push(format!("library page {shown}: {diffs:?}"));
+        }
+        // The portrait (36 tiles at `$80`, columns 1-6 of rows 1-6), at each of the ROM's colour
+        // numbers (at least 1, 2, 3) against the port's pixels in the species' matching colours
+        // (colour numbers pass through the page's BGP `$D2`).
+        if let Some(index) = dwm_port::data::PORTRAIT_SPECIES
+            .iter()
+            .position(|&species| species == shown)
+        {
+            let colors = dwm_port::data::MONSTER_PORTRAIT_COLORS[index];
+            let pixels = platform.pixels().unwrap();
+            let mut wrong = 0;
+            for minimum in 1..=3u8 {
+                let mut args = vec![format!("libpic{minimum}"), owned.len().to_string()];
+                if minimum == 2 {
+                    args[0] = "library".into();
+                }
+                args.extend(owned.iter().map(|o| o.to_string()));
+                args.extend(presses.iter().map(|b| b.to_string()));
+                let levels = rom_screen(&args.iter().map(String::as_str).collect::<Vec<_>>());
+                wrong += (8..56)
+                    .flat_map(|y| (8..56).map(move |x| (x, y)))
+                    .filter(|&(x, y)| {
+                        let at = ((y * 4 + 1) * 640 + x * 4 + 1) * 4;
+                        let dark = (minimum..4).any(|shade| {
+                            colors[dwm_port::effects::palette_index(0xd2, shade)]
+                                == pixels[at..at + 3]
+                        });
+                        dark != levels.ink[y][x]
+                    })
+                    .count();
+            }
+            if wrong > 0 {
+                failures.push(format!("library portrait {shown}: {wrong} pixels differ"));
+            }
+        } else {
+            failures.push(format!("library portrait {shown}: no portrait in the port"));
         }
         // The typed text, which the harness garbles after the lists: the name (group 5) and the
         // skills (group 6, DA39) from a fresh typer each.

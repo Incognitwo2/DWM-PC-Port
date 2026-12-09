@@ -93,7 +93,7 @@ def screen(b):
         bit = 7 - (x & 7)
         return ((m[row] >> bit) & 1) | (((m[row + 1] >> bit) & 1) << 1)
 
-    ink = [''.join('#' if pixel(x, y) >= 2 else '.' for x in range(160)) for y in range(144)]
+    ink = [''.join('#' if pixel(x, y) >= INK_MIN else '.' for x in range(160)) for y in range(144)]
     ids = [' '.join('%02x' % m[map_base + ((r + (scy >> 3)) & 31) * 32 + ((c + (scx >> 3)) & 31)]
                     for c in range(20)) for r in range(18)]
     return ink, ids
@@ -341,6 +341,18 @@ def gates(count, presses=()):
     return screen(b)
 
 
+INK_MIN = 2  # the colour number from which a pixel counts as ink
+
+
+def library_shade(minimum):
+    """The Library with pixels of colour number MINIMUM or more as ink (a portrait's levels)."""
+    def run(count, presses=()):
+        global INK_MIN
+        INK_MIN = minimum
+        return library(count, presses)
+    return run
+
+
 def library(count, presses=()):
     """The Library (`$12:$6061`, menu 8) with the first COUNT arguments' species owned (`CA94` bit
     array, most significant bit first); the rest are joypad bits."""
@@ -534,7 +546,7 @@ def eggint(gold, presses=()):
     return screen(b)
 
 
-SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'libtext': (library_text, 2), 'vault': (vault, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1), 'eggint': (eggint, 1)}
+SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'libpic1': (library_shade(1), 1), 'libpic3': (library_shade(3), 1), 'libtext': (library_text, 2), 'vault': (vault, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1), 'eggint': (eggint, 1)}
 
 
 def main():
