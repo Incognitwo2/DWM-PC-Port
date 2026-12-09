@@ -549,8 +549,32 @@ def eggint(gold, presses=()):
 SCENARIOS = {'arena': (arena, 2), 'shop': (shop, 1), 'shopsell': (shop_sell, 1), 'shrine': (shrine, 3), 'hatch': (hatch, 3), 'record': (record, 2), 'npc': (npc, 2), 'names': (name_tiles, 2), 'gates': (gates, 1), 'library': (library, 1), 'libpic1': (library_shade(1), 1), 'libpic3': (library_shade(3), 1), 'libtext': (library_text, 2), 'vault': (vault, 1), 'eggsvc': (eggsvc, 3), 'namer': (namer, 1), 'vaultgold': (vaultgold, 1), 'eggint': (eggint, 1)}
 
 
+def quantity_editor():
+    """`$09:$434A` (the Vault's and shop's quantity editor) for every place, value, cap and
+    direction: prints `place value cap key place' value'` lines (keys 7 down, 6 up, 5 left,
+    4 right; place 1 is the units)."""
+    b = boot()
+    m = b.g.mem
+    keys = {7: 0x80, 6: 0x40, 5: 0x20, 4: 0x10}
+    lines = []
+    for cap in (1, 2, 9, 10, 11, 19, 20, 40, 99):
+        for place in (0, 1):
+            for value in range(1, cap + 1):
+                for key, bit in keys.items():
+                    m[0xC8DD], m[0xC8DE] = place, value
+                    m[0xC847], m[0xC846] = bit, 0
+                    g = b.g
+                    g.h, g.l, g.b, g.c, g.d, g.e = 0xC8, 0xDD, 2, cap, 0x4D, 0xB5
+                    b.call(9, 0x434A, budget=2_000_000)
+                    lines.append(f'{place} {value} {cap} {key} {m[0xC8DD] & 0x7F} {m[0xC8DE]}')
+    return lines
+
+
 def main():
     name, *rest = sys.argv[1:]
+    if name == 'qty':
+        print('\n'.join(quantity_editor()))
+        return
     run, leading = SCENARIOS[name]
     values = [int(x) for x in rest]
     ink, ids = run(*values[:leading], presses=values[leading:])

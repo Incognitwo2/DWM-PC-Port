@@ -196,6 +196,9 @@ fn menus_match_the_cartridge_screens() {
     if run("eggint") {
         egg_info_page(&mut platform);
     }
+    if run("quantity") {
+        quantity_editor();
+    }
     if run("namer") {
         namer_party_list(&mut platform);
     }
@@ -923,6 +926,54 @@ fn typed_names(typed: &RomScreen, rows: &[(usize, usize, usize, usize)]) -> RomS
         shown.tiles[row][column..column + tiles].fill(1);
     }
     shown
+}
+
+/// The quantity editor (`$09:$434A`) against the emulator for every place, value, cap and
+/// direction: the port's picker must end on the same place and value.
+fn quantity_editor() {
+    use dwm_port::story::{
+        PICKER, PICKER_DIGIT, PICKER_MAX as MAX, PICKER_VALUE as VALUE, VAULT_ACTIVE, picker,
+    };
+    let out = Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tools/rom_menu_screen.py"
+        ))
+        .arg("qty")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let mut failures = Vec::new();
+    for line in String::from_utf8(out.stdout).unwrap().lines() {
+        let n: Vec<u32> = line
+            .split(' ')
+            .map(|v| v.parse().unwrap())
+            .collect::<Vec<_>>();
+        let (place, value, cap, key, to_place, to_value) = (n[0], n[1], n[2], n[3], n[4], n[5]);
+        let (mut g, _dir) = new_game();
+        g.story.enabled = true;
+        g.story.set(VAULT_ACTIVE, 1);
+        g.story.set(PICKER, picker::NUMBER);
+        g.story.set(MAX, cap as u8);
+        g.story.set(VALUE, value as u8);
+        // The ROM's place 1 is the units, the port's digit 0.
+        g.story.set(PICKER_DIGIT, 1 - place as u8);
+        let code = [(7, 115), (6, 119), (5, 97), (4, 100)]
+            .iter()
+            .find(|k| k.0 == key)
+            .unwrap()
+            .1;
+        g.story_input(code);
+        let (got_value, _, got_digit) = g.picker_number();
+        if got_value != to_value || u32::from(1 - got_digit) != to_place {
+            failures.push(format!("{line}: port {} {got_value}", 1 - got_digit));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{}",
+        failures[..failures.len().min(10)].join("\n")
+    );
 }
 
 /// The Monster Namer's party list (`$12:$724E`) against the emulator.

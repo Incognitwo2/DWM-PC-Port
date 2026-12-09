@@ -1988,35 +1988,44 @@ impl Game {
             _ => {}
         }
     }
+    /// `$09:$434A` (the quantity editor of the Vault and the shop): two digit cells, the place
+    /// in [`PICKER_DIGIT`] (0 units, 1 tens). Up and Down roll the digit of the place through
+    /// 0-9 with wrap (`$43FE`/`$43B7`), Left and Right swap the place, and after every call the
+    /// total is capped at the most held and a zero becomes 1 (`$43A1`-`$43B1`); rolling the
+    /// units down to a zero total gives 9 (`$43DF`).
     fn number_input(&mut self, key: i32) {
-        let (value, digits, digit) = self.picker_number();
-        let (min, max) = (self.word24(PICKER_MIN), self.word24(PICKER_MAX));
-        let step = 10u32.pow(u32::from(digit));
-        let value = match key {
-            1073741906 | 119 => (value + step).min(max),
-            1073741905 | 115 => value.saturating_sub(step).max(min),
-            1073741904 | 97 => {
-                self.story.set(PICKER_DIGIT, (digit + 1).min(digits - 1));
-                value
+        let (value, _, digit) = self.picker_number();
+        let max = self.word24(PICKER_MAX);
+        let (mut tens, mut units) = (value / 10 % 10, value % 10);
+        let mut digit = digit.min(1);
+        let down = matches!(key, 1073741905 | 115);
+        match key {
+            1073741906 | 119 => {
+                let cell = if digit == 1 { &mut tens } else { &mut units };
+                *cell = (*cell + 1) % 10;
             }
-            1073741903 | 100 => {
-                self.story.set(PICKER_DIGIT, digit.saturating_sub(1));
-                value
+            1073741905 | 115 => {
+                let cell = if digit == 1 { &mut tens } else { &mut units };
+                *cell = (*cell + 9) % 10;
             }
+            1073741904 | 97 | 1073741903 | 100 => digit ^= 1,
             13 | 32 | 122 => {
                 self.play_sound(0x59);
                 self.story.set(PICKER_RESULT, 0);
                 self.story.set(PICKER, 0);
-                value
             }
             27 | 120 => {
                 self.story.set(PICKER_RESULT, 0xff);
                 self.story.set(PICKER, 0);
-                value
             }
-            _ => value,
-        };
-        self.set_word24(PICKER_VALUE, value);
+            _ => {}
+        }
+        let mut value = tens * 10 + units;
+        if down && value == 0 && digit == 0 {
+            value = 9;
+        }
+        self.story.set(PICKER_DIGIT, digit);
+        self.set_word24(PICKER_VALUE, value.min(max).max(1));
     }
     fn picker_input(&mut self, key: i32) {
         if self.story.get(PICKER) == picker::GOLD {

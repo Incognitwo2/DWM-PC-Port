@@ -2411,9 +2411,15 @@ impl Canvas<'_> {
             self.ui_tile(72, 32 + (at % 4) as i32 * 16, ROM_WINDOW_TILES, tile - 0xd0);
         }
         if state == 7 {
-            let (value, _, _) = g.picker_number();
+            let (value, _, place) = g.picker_number();
             self.rom_window(9, 0x7044, LetterSheet::Field);
             self.window_digits(8, 88, &format!("{value:02}"));
+            if g.story.frame & 16 != 0 {
+                // `$09:$45B2`: the place's digit becomes `$E6` while the cursor blinks.
+                let x = 8 + (1 - i32::from(place.min(1))) * 8;
+                self.fill(x, 88, 8, 8, self.ui_color(1));
+                self.ui_tile(x, 88, ROM_WINDOW_TILES, 0xe6 - 0xd0);
+            }
             let most = format!("{}", g.picker_most());
             self.window_digits((6 - most.len() as i32) * 8, 88, &most);
         }
