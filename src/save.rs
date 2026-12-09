@@ -566,6 +566,24 @@ impl Game {
             }
             s.push('\n');
         }
+        // Optional parent names of eggs (`$16:$4238` copies them to `CB44`/`CB4D`).
+        if roster
+            .iter()
+            .any(|m| m.parent_names.iter().any(|n| !n.is_empty()))
+        {
+            s.push_str("PARENTNAMES");
+            for m in &roster {
+                for name in &m.parent_names {
+                    s.push(' ');
+                    s.push_str(&if name.is_empty() {
+                        "-".into()
+                    } else {
+                        escape_name(name)
+                    });
+                }
+            }
+            s.push('\n');
+        }
         // `255` keeps a record the next frame assigns (`normalize_roster`).
         // Saves whose records follow the roster order leave it out.
         if roster
@@ -1119,6 +1137,17 @@ impl Game {
             for monster in &mut roster {
                 let mask = r.bounded(0, 3)?;
                 monster.foreign_parents = [mask & 1 != 0, mask & 2 != 0];
+            }
+        }
+        if r.0.clone().next() == Some("PARENTNAMES") {
+            r.get::<String>()?;
+            for monster in &mut roster {
+                for slot in &mut monster.parent_names {
+                    let name = r.get::<String>()?;
+                    if name != "-" {
+                        *slot = unescape_name(&name).ok_or("Invalid monster name")?;
+                    }
+                }
             }
         }
         // Optional roster-record trailer (`$CAC1` record indices), then the

@@ -332,6 +332,9 @@ pub struct PartyMonster {
     /// Whether the father's / mother's master differs from the player's
     /// (`$16:$4238` keeps each parent's master name; `$16:$4313` counts them).
     pub foreign_parents: [bool; 2],
+    /// Record `+$83`/`+$8C` (`CB44`/`CB4D`): the father's and mother's names when the egg was
+    /// made (`$16:$4238`); empty for eggs that predate them.
+    pub parent_names: [String; 2],
     /// Record byte 2 bits 4-5 (`$51:$44F7` → `$DD03`, written back by
     /// `$51:$4AC0`): 0 CHARGE, 1 MIXED, 2 CAUTIOUS, 3 COMMAND.
     pub tactic: u8,
@@ -379,6 +382,7 @@ impl Default for PartyMonster {
             egg: false,
             parents: [255; 2],
             foreign_parents: [false; 2],
+            parent_names: [String::new(), String::new()],
             // `$14:$401D` clears the record, so a new monster fights
             // under CHARGE; saves from before tactics load COMMAND.
             tactic: 0,

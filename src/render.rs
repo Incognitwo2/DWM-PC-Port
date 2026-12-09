@@ -3120,7 +3120,12 @@ impl Canvas<'_> {
             let y = k as i32 * 72;
             self.window(56, y, 13, 9);
             self.menu_text(64, y + 8, LetterSheet::Field, label);
-            self.menu_text(96, y + 8, LetterSheet::Field, "???");
+            let nickname = &m.parent_names[k];
+            if nickname.is_empty() {
+                self.menu_text(96, y + 8, LetterSheet::Field, "???");
+            } else {
+                self.ui_text(96, y + 8, truncate(nickname, 4));
+            }
             let parent = usize::from(m.parents[k]);
             if parent < 254 {
                 self.ui_text(72, y + 24, truncate(species(parent).name, 9));

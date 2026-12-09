@@ -351,6 +351,23 @@ fn npc_breeding_lays_an_egg_with_their_monster() {
         loaded.reserve.last().unwrap().foreign_parents,
         egg.foreign_parents
     );
+    // `$16:$4238` also copies the parents' names (`CB44`, `CB4D`); the save keeps them.
+    let (father, mother) = if own.female {
+        (&partner, &own)
+    } else {
+        (&own, &partner)
+    };
+    assert_eq!(
+        egg.parent_names,
+        [
+            father.display_name().to_string(),
+            mother.display_name().to_string()
+        ]
+    );
+    assert_eq!(
+        loaded.reserve.last().unwrap().parent_names,
+        egg.parent_names
+    );
 }
 
 #[test]

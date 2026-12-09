@@ -1030,6 +1030,10 @@ impl Game {
             egg: true,
             parents: [father.species.min(254) as u8, mother.species.min(254) as u8],
             foreign_parents,
+            parent_names: [
+                father.display_name().to_string(),
+                mother.display_name().to_string(),
+            ],
             ..PartyMonster::default()
         }
     }
