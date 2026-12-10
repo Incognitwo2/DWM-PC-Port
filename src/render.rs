@@ -669,14 +669,15 @@ impl Canvas<'_> {
             }
             let services = g.story.get(crate::story::EGG_ACTIVE) != 0
                 || g.story.get(crate::story::VAULT_ACTIVE) != 0;
-            let y = if g.farm.is_some() || services || matches!(g.scene, Scene::Shop | Scene::Arena)
+            let y = if g.text_window_open() {
+                // The open window already drew its own frame at its side.
+                g.text_window_y()
+            } else if g.farm.is_some() || services || matches!(g.scene, Scene::Shop | Scene::Arena)
             {
                 // `$12:$44CB` (farm) and `$09:$45F3` (shop) keep the `$2E07` window at rows
                 // 13-17, whatever the player's position (`tests/rom_screens.rs`).
                 self.window(0, 104, 20, 5);
                 104
-            } else if g.text_window_open() {
-                g.text_window_y()
             } else {
                 let top = g.story.forced_window_top().unwrap_or(g.player_y % 8 >= 5);
                 let y = if top { 0 } else { 104 };
